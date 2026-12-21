@@ -1,0 +1,1754 @@
+{
+ "chapters": [
+  {
+   "no": 1,
+   "title": "VPC設計・サブネット・ルーティング",
+   "headingCount": 3,
+   "basePages": 11,
+   "lessons": [
+    {
+     "id": "c01-l01",
+     "title": "VPCとCIDR設計",
+     "sections": [
+      "VPC基礎",
+      "セカンダリCIDRとIPAM",
+      "プレフィックスリスト"
+     ],
+     "pages": [
+      {
+       "id": "c01-l01-p01",
+       "title": "VPCとサブネットの基本",
+       "cont": false,
+       "html": "<h5>用語</h5><ul><li>VPC=AWS上に作る自分専用の仮想ネットワーク</li><li>CIDR=IPアドレス範囲の表記（例：10.0.0.0/16）</li><li>AZ=リージョン内の独立したデータセンター群</li><li>IGW=VPCとインターネットをつなぐ出入口</li><li>RT=通信の行き先を決める経路表（ルートテーブル）</li><li>BGP=ネットワーク間で経路情報を交換するプロトコル</li><li>EC2=AWSの仮想サーバー</li></ul><p>VPCはリージョン内の論理ネットワーク。サブネットは<b class=\"key\">1つのAZに属する</b>。</p><ul><li>VPC CIDR：IPv4は/16〜/28</li><li>サブネットで使えないIP：先頭4つ＋末尾1つの<b class=\"key\">計5個</b></li><li>パブリックサブネット＝<b class=\"key\">IGWへのルート</b>を持つサブネット</li><li>1つのルートテーブルは複数サブネットに関連付け可。未関連付けはメインRTが適用</li></ul><h5>ルート選択ルール</h5><ul><li><b class=\"key\">最長プレフィックス一致</b>が最優先</li><li>同一宛先ならローカル＞静的＞伝播の順（静的優先、BGP伝播より）</li><li>VPC CIDRへの<b class=\"key\">localルートは削除・上書き不可</b></li></ul>",
+       "oxIds": [
+        "c01-ox-001",
+        "c01-ox-002"
+       ]
+      },
+      {
+       "id": "c01-l01-p02",
+       "title": "セカンダリCIDRとIPAM",
+       "cont": false,
+       "html": "<p>IP枯渇・重複への対処と、IPアドレス管理の自動化。</p><table><tr><th>項目</th><th>要点</th></tr><tr><td>セカンダリCIDR</td><td>既存VPCにCIDRを追加（<b class=\"key\">IPv4は最大5</b>（プライマリ含む）、50まで引上げ可）。既存と重複不可。追加後に新サブネットを作成</td></tr><tr><td>制約</td><td>ルートテーブルの既存宛先と<b class=\"key\">同一/より広いCIDR</b>は追加不可。ピアリング先との重複も不可</td></tr><tr><td>IP枯渇対応</td><td>空きレンジに新サブネットを追加（CloudFormation（構成をコードで構築するサービス）ならスタックにサブネットを追記）。<b class=\"key\">既存サブネットのCIDR変更は不可</b></td></tr><tr><td>VPC IPAM（=IPアドレスを一元管理するサービス）</td><td>組織全体のCIDRを<b class=\"key\">プール</b>（=CIDRの払い出し元）で一元管理。VPC/サブネットを自動インポートし、VPCのIP使用率をCloudWatch（AWSの監視サービス）メトリクスとして監視（しきい値でアラーム化）→<b class=\"key\">CloudWatchアラーム→SNS</b>で枯渇通知（SNS=メール等へ通知を送るサービス）</td></tr></table><p>例：172.16.0.0/16のVPCには、同じプライベート範囲内で重複しない172.17.0.0/16を追加できる。</p>",
+       "oxIds": [
+        "c01-ox-003",
+        "c01-ox-004"
+       ]
+      },
+      {
+       "id": "c01-l01-p03",
+       "title": "サブネットサイズ設計とLocal Zones",
+       "cont": false,
+       "html": "<ul><li>ELB（=通信を複数サーバーへ振り分ける負荷分散サービス）は各AZのサブネットに配置。NLB（=TCP/UDP向け）もスケール余地を考えて余裕を持たせる</li><li>ALB（=HTTP/HTTPS向け）は<b class=\"key\">各AZに最低8個の空きIP、/27以上推奨</b></li><li>サブネットはAZ・用途（Web/App/DB/エンドポイント/TGW用）で分け、TGW用サブネットは<b class=\"key\">/28</b>など小さく専用化（TGW=複数VPC・オンプレを束ねる中継ハブ）</li></ul><h5>AWS Local Zones</h5><ul><li>リージョンの<b class=\"key\">拡張</b>として低遅延の特定都市に配備</li><li>親リージョンのVPC CIDR内に<b class=\"key\">Local Zoneサブネットを作成するだけで</b>、リージョン側と双方向通信できる（追加接続は不要で最低コスト）</li><li>Local Zoneは事前に<b class=\"key\">オプトイン</b>が必要</li></ul>",
+       "oxIds": [
+        "c01-ox-005"
+       ]
+      },
+      {
+       "id": "c01-l01-p04",
+       "title": "カスタマー管理プレフィックスリスト",
+       "cont": false,
+       "html": "<p>複数のCIDRを<b class=\"key\">1つの名前付きリスト</b>にまとめ、ルート・SGで参照する機能。</p><ul><li>ルートテーブルの宛先、セキュリティグループ（SG=インスタンス単位の通信許可ルール）のルールで参照可</li><li>リスト更新が<b class=\"key\">参照元に自動反映</b>される→多数のVPCのルート更新作業を削減</li><li>TGWルートテーブルの静的ルートにも利用可</li><li><b class=\"key\">RAM</b>で他アカウントと共有可（RAM=AWSリソースをアカウント間で共有するサービス）</li><li><b class=\"key\">最大エントリ数</b>（max entries）を作成時に指定。参照側はその数をクォータに消費</li></ul><p><b class=\"trap\">ひっかけ</b>：<b class=\"key\">AWS管理プレフィックスリスト（S3/DynamoDBのゲートウェイエンドポイント用等）は編集不可</b>。自社CIDR用はカスタマー管理（S3=オブジェクトストレージ、DynamoDB=NoSQL DB、ゲートウェイエンドポイント=VPCからS3等への内部接続口）。</p>",
+       "oxIds": []
+      }
+     ],
+     "html": "<h5>用語</h5><ul><li>VPC=AWS上に作る自分専用の仮想ネットワーク</li><li>CIDR=IPアドレス範囲の表記（例：10.0.0.0/16）</li><li>AZ=リージョン内の独立したデータセンター群</li><li>IGW=VPCとインターネットをつなぐ出入口</li><li>RT=通信の行き先を決める経路表（ルートテーブル）</li><li>BGP=ネットワーク間で経路情報を交換するプロトコル</li><li>EC2=AWSの仮想サーバー</li></ul><p>VPCはリージョン内の論理ネットワーク。サブネットは<b class=\"key\">1つのAZに属する</b>。</p><ul><li>VPC CIDR：IPv4は/16〜/28</li><li>サブネットで使えないIP：先頭4つ＋末尾1つの<b class=\"key\">計5個</b></li><li>パブリックサブネット＝<b class=\"key\">IGWへのルート</b>を持つサブネット</li><li>1つのルートテーブルは複数サブネットに関連付け可。未関連付けは<b class=\"key\">メインRT</b>が適用</li></ul><h5>ルート選択ルール</h5><ul><li>最長プレフィックス一致が最優先</li><li>同一宛先ならローカル＞静的＞伝播の順（静的優先、BGP伝播より）</li><li>VPC CIDRへの<b class=\"key\">localルートは削除・上書き不可</b></li></ul><p>IP枯渇・重複への対処と、IPアドレス管理の自動化。</p><table><tr><th>項目</th><th>要点</th></tr><tr><td>セカンダリCIDR</td><td>既存VPCに<b class=\"key\">CIDRを追加</b>（IPv4は最大5、引上げ可）。既存と重複不可。追加後に新サブネットを作成</td></tr><tr><td>制約</td><td>ルートテーブルの既存宛先と<b class=\"key\">同一/より広いCIDR</b>は追加不可。ピアリング先との重複も不可</td></tr><tr><td>IP枯渇対応</td><td>空きレンジに<b class=\"key\">新サブネット</b>を追加（CloudFormation（構成をコードで構築するサービス）ならスタックにサブネットを追記）。既存サブネットのCIDR変更は不可</td></tr><tr><td>VPC IPAM（IPAM=IPアドレス範囲を一元管理・使用率を監視するサービス）</td><td>組織全体のCIDRを<b class=\"key\">プール</b>で一元管理。VPC/サブネットを自動インポートし、VPCのIP使用率をCloudWatch（AWSの監視サービス）メトリクスとして監視（しきい値でアラーム化）→<b class=\"key\">CloudWatchアラーム→SNS</b>で枯渇通知（SNS=メール等へ通知を送るサービス）</td></tr></table><p>例：172.16.0.0/16のVPCには、同じプライベート範囲内で重複しない172.17.0.0/16を追加できる。</p><ul><li><b class=\"key\">NLB</b>：各AZのサブネットに配置。ELB用サブネットは最小/28で動作するが、スケール余地を考え余裕を持たせる</li><li>ALB（HTTP/HTTPS向けのELB）は<b class=\"key\">各AZに最低8個の空きIP、/27以上推奨</b></li><li>サブネットはAZ・用途（Web/App/DB/エンドポイント/TGW用）で分け、TGW用サブネットは<b class=\"key\">/28</b>など小さく専用化（TGW=複数VPC・オンプレを束ねる中継ハブ）</li></ul><h5>AWS Local Zones</h5><ul><li>リージョンの<b class=\"key\">拡張</b>として低遅延の特定都市に配備</li><li>親リージョンのVPC CIDR内にLocal Zoneサブネットを作成するだけで、リージョン側と双方向通信できる（追加接続は不要で最低コスト）</li><li>Local Zoneは事前に<b class=\"key\">オプトイン</b>が必要</li></ul><p>複数のCIDRを<b class=\"key\">1つの名前付きリスト</b>にまとめ、ルート・SGで参照する機能。</p><ul><li>ルートテーブルの<b class=\"key\">宛先</b>、セキュリティグループ（SG=インスタンス単位の通信許可ルール）のルールで参照可</li><li>リスト更新が<b class=\"key\">参照元に自動反映</b>される→多数のVPCのルート更新作業を削減</li><li>TGWルートテーブルの静的ルートにも利用可</li><li><b class=\"key\">RAM</b>で他アカウントと共有可（RAM=AWSリソースをアカウント間で共有するサービス）</li><li><b class=\"key\">最大エントリ数</b>（max entries）を作成時に指定。参照側はその数をクォータに消費</li></ul><p><b class=\"trap\">ひっかけ</b>：AWS管理プレフィックスリスト（S3/DynamoDBのゲートウェイエンドポイント用等）は編集不可。自社CIDR用はカスタマー管理（S3=オブジェクトストレージ、DynamoDB=NoSQL DB、ゲートウェイエンドポイント=VPCからS3等へ内部接続する入口）。</p>"
+    },
+    {
+     "id": "c01-l02",
+     "title": "ルーティングとインターネット接続",
+     "sections": [
+      "ルーティング",
+      "NATゲートウェイ",
+      "エンドポイント"
+     ],
+     "pages": [
+      {
+       "id": "c01-l02-p01",
+       "title": "NATゲートウェイの可用性と固定IP",
+       "cont": false,
+       "html": "<p>NATゲートウェイ=プライベートサブネットから外へ出る通信だけを中継（IP変換）するサービス。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>配置</td><td><b class=\"key\">パブリックサブネット</b>に作成、EIP（固定のパブリックIP）を割当て。プライベートRTの0.0.0.0/0をNATへ</td></tr><tr><td>可用性</td><td>AZ内で冗長。AZ障害には非対応</td></tr><tr><td>高可用設計</td><td><b class=\"key\">各AZにNAT GW</b>＋各AZのプライベートRTを同一AZのNATへ向ける（AZ跨ぎ通信料と単一障害点を回避）</td></tr><tr><td>送信元IP</td><td>EIPで<b class=\"key\">固定</b>。ASG（EC2台数の自動増減）で増減してもベンダー許可リストは不変</td></tr><tr><td>アイドル</td><td><b class=\"key\">350秒</b>無通信で接続切断。長時間クエリはTCP keepaliveを350秒未満に</td></tr></table><p>NATは<b class=\"key\">インバウンド開始通信不可</b>（アウトバウンド専用）。</p>",
+       "oxIds": [
+        "c01-ox-006",
+        "c01-ox-007"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nrectangle \"VPC\" {\n  rectangle \"AZ-a\" {\n    EC2(ec2a, \"Private EC2\", \"\")\n    VPCNATGateway(nata, \"NAT GW (EIP)\", \"\")\n  }\n  rectangle \"AZ-b\" {\n    EC2(ec2b, \"Private EC2\", \"\")\n    VPCNATGateway(natb, \"NAT GW (EIP)\", \"\")\n  }\n  VPCInternetGateway(igw, \"IGW\", \"\")\n}\nInternetalt1(net, \"Internet\", \"\")\nec2a --> nata\nec2b --> natb\nnata --> igw\nnatb --> igw\nigw --> net\n@enduml"
+      },
+      {
+       "id": "c01-l02-p02",
+       "title": "プライベートNATゲートウェイ（CIDR重複解消）",
+       "cont": false,
+       "html": "<ul><li>インターネット接続なしで、<b class=\"key\">プライベートIP同士</b>の変換を行うNAT</li><li>EIP不要。接続先は<b class=\"key\">TGW/VGW経由</b>（VPN・Direct Connect・TGW。VGW=VPC側のVPN/DX終端装置、VPN=暗号化接続、DX=Direct Connect=専用線接続）</li><li>買収先などと<b class=\"key\">CIDRが重複</b>する環境の接続に使う</li></ul><h5>重複CIDR接続の構成</h5><ul><li>VPCに重複しないセカンダリCIDRを追加し、そのサブネットに<b class=\"key\">プライベートNAT GW</b>を配置</li><li>ワークロードは元CIDRのまま、NATが重複しない<b class=\"key\">変換後アドレス</b>で外部へ送信</li><li>TGW/DXへのルートは変換後アドレス側のサブネットRTに設定</li></ul>",
+       "oxIds": [
+        "c01-ox-008"
+       ]
+      },
+      {
+       "id": "c01-l02-p03",
+       "title": "VPCエンドポイントとNATコスト削減",
+       "cont": false,
+       "html": "<p>VPCエンドポイント=インターネットを経由せずVPCからAWSサービスへ接続する出入口。オンプレ=自社設備のデータセンター。</p><table><tr><th>種別</th><th>対象</th><th>仕組み</th><th>料金</th></tr><tr><td><b class=\"key\">ゲートウェイ型</b></td><td><b class=\"key\">S3・DynamoDBのみ</b></td><td>ルートテーブルにプレフィックスリストのルート追加</td><td><b class=\"key\">無料</b></td></tr><tr><td>インターフェイス型</td><td>多数のAWSサービス/PrivateLink（サービスを私設接続で公開する仕組み）</td><td>サブネットにENI（仮想NIC）、プライベートIP</td><td>時間＋GB課金</td></tr></table><ul><li>NAT経由のS3/DynamoDB通信は処理料金が発生→<b class=\"key\">ゲートウェイエンドポイント</b>で回避</li><li>VPCフローログ（通信の記録機能）でNAT GWのENIを通る通信を分析し、料金源を特定</li><li>ゲートウェイ型は<b class=\"key\">VPC外（オンプレ・ピアリング先・TGW越し）から利用不可</b>。オンプレからはインターフェイス型を使う</li></ul>",
+       "oxIds": [
+        "c01-ox-009",
+        "c01-ox-010"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nrectangle \"VPC\" {\n  EC2(ec2, \"Private EC2\", \"\")\n  VPCNATGateway(nat, \"NAT GW (有料)\", \"\")\n  VPCEndpoints(gw, \"S3 Gateway Endpoint (無料)\", \"\")\n}\nrectangle \"Amazon S3\" as s3\nec2 --> gw : \"RTのプレフィックスリスト\"\nec2 ..> nat : \"回避する\"\ngw --> s3\n@enduml"
+      },
+      {
+       "id": "c01-l02-p04",
+       "title": "ルートテーブル設計の要点",
+       "cont": false,
+       "html": "<ul><li>サブネットごとに<b class=\"key\">RTを分離</b>：パブリック（IGW）／プライベート（NAT）／分離（ローカルのみ）</li><li><b class=\"key\">エッジ関連付け</b>：IGW/VGWにRTを関連付け、受信トラフィックを検査アプライアンス（FW等の検査用仮想機器）へ誘導可</li><li>ルート宛先に<b class=\"key\">マネージドプレフィックスリスト</b>を指定可</li><li>VPCのDNS機能は<b class=\"key\">enableDnsSupport / enableDnsHostnames</b>（DNS解決/DNS名付与の有効化設定）（ch3で詳述）</li></ul><p>トラブル時は<b class=\"key\">VPCフローログ</b>（ACCEPT/REJECT）とReachability Analyzer（経路の到達性を検証するツール）で経路を確認する。</p>",
+       "oxIds": []
+      }
+     ],
+     "html": "<p>NATゲートウェイ=プライベートサブネットから外へ出る通信だけを中継（IP変換）するサービス。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>配置</td><td><b class=\"key\">パブリックサブネット</b>に作成、EIP（固定のパブリックIP）を割当て。プライベートRTの0.0.0.0/0をNATへ</td></tr><tr><td>可用性</td><td>AZ内で冗長。AZ障害には非対応</td></tr><tr><td>高可用設計</td><td><b class=\"key\">各AZにNAT GW</b>＋各AZのプライベートRTを同一AZのNATへ向ける（AZ跨ぎ通信料と単一障害点を回避）</td></tr><tr><td>送信元IP</td><td>EIPで<b class=\"key\">固定</b>。ASG（EC2台数の自動増減）で増減してもベンダー許可リストは不変</td></tr><tr><td>アイドル</td><td><b class=\"key\">350秒</b>無通信で接続切断。長時間クエリはTCP keepaliveを350秒未満に</td></tr></table><p>NATは<b class=\"key\">インバウンド開始通信不可</b>（アウトバウンド専用）。</p><ul><li>インターネット接続なしで、<b class=\"key\">プライベートIP同士</b>の変換を行うNAT</li><li>EIP不要。接続先は<b class=\"key\">TGW/VGW経由</b>（VPN・Direct Connect・TGW。VGW=VPC側のVPN/DX終端装置、VPN=暗号化接続、DX=Direct Connect=専用線接続）</li><li>買収先などと<b class=\"key\">CIDRが重複</b>する環境の接続に使う</li></ul><h5>重複CIDR接続の構成</h5><ul><li>VPCに重複しないセカンダリCIDRを追加し、そのサブネットに<b class=\"key\">プライベートNAT GW</b>を配置</li><li>ワークロードは元CIDRのまま、NATが重複しない<b class=\"key\">変換後アドレス</b>で外部へ送信</li><li>TGW/DXへのルートは変換後アドレス側のサブネットRTに設定</li></ul><p>VPCエンドポイント=インターネットを経由せずVPCからAWSサービスへ接続する出入口。オンプレ=自社設備のデータセンター。</p><table><tr><th>種別</th><th>対象</th><th>仕組み</th><th>料金</th></tr><tr><td><b class=\"key\">ゲートウェイ型</b></td><td>S3・DynamoDBのみ</td><td>ルートテーブルにプレフィックスリストのルート追加</td><td><b class=\"key\">無料</b></td></tr><tr><td>インターフェイス型</td><td>多数のAWSサービス/PrivateLink（サービスを私設接続で公開する仕組み）</td><td>サブネットに<b class=\"key\">ENI</b>、プライベートIP</td><td>時間＋GB課金</td></tr></table><ul><li>NAT経由のS3/DynamoDB通信は処理料金が発生→<b class=\"key\">ゲートウェイエンドポイント</b>で回避</li><li>VPCフローログ（通信の記録機能）でNAT GWのENIを通る通信を分析し、料金源を特定</li><li>ゲートウェイ型は<b class=\"key\">VPC外（オンプレ・ピアリング先・TGW越し）から利用不可</b>。オンプレからはインターフェイス型を使う</li></ul><ul><li>サブネットごとに<b class=\"key\">RTを分離</b>：パブリック（IGW）／プライベート（NAT）／分離（ローカルのみ）</li><li><b class=\"key\">エッジ関連付け</b>：IGW/VGWにRTを関連付け、受信トラフィックを検査アプライアンス（FW等の検査用仮想機器）へ誘導可</li><li>ルート宛先に<b class=\"key\">マネージドプレフィックスリスト</b>を指定可</li><li>VPCのDNS機能は<b class=\"key\">enableDnsSupport / enableDnsHostnames</b>（DNS解決/DNS名付与の有効化設定）（ch3で詳述）</li></ul><p>トラブル時は<b class=\"key\">VPCフローログ</b>（ACCEPT/REJECT）とReachability Analyzer（経路の到達性を検証するツール）で経路を確認する。</p>"
+    },
+    {
+     "id": "c01-l03",
+     "title": "VPC間接続・MTU・検査構成",
+     "sections": [
+      "ピアリング",
+      "MTU",
+      "アプライアンスモード"
+     ],
+     "pages": [
+      {
+       "id": "c01-l03-p01",
+       "title": "VPCピアリングの特性",
+       "cont": false,
+       "html": "<ul><li>VPCピアリング=2つのVPCを直接つなぐ接続機能</li><li>2VPC間の<b class=\"key\">1対1</b>接続。同一/他アカウント・他リージョン可</li><li>CIDR<b class=\"key\">重複不可</b></li><li><b class=\"key\">推移的ルーティング不可</b>（A-B-CでAとCは通れない）</li><li>VPN/DX/IGW/エンドポイントのエッジ間ルーティング不可（ピア経由でオンプレやインターネットへ出られない）</li><li>双方のRTに<b class=\"key\">対向CIDR宛のルート</b>が必要</li><li>多数VPCのフルメッシュ（全組合せを個別接続）→<b class=\"key\">TGW</b>の方が運用容易</li></ul><p>同一リージョンのピアリングはTGWよりデータ処理料金が安い傾向。</p>",
+       "oxIds": [
+        "c01-ox-011"
+       ]
+      },
+      {
+       "id": "c01-l03-p02",
+       "title": "MTUとジャンボフレーム",
+       "cont": false,
+       "html": "<p>MTU=1パケットで送れる最大バイト数。ジャンボフレーム=1500超の大きなMTU。</p><table><tr><th>経路</th><th>MTU</th></tr><tr><td>VPC内EC2間</td><td><b class=\"key\">9001</b>（ジャンボ）</td></tr><tr><td>TGW（VPCアタッチメント間・ピアリング）</td><td><b class=\"key\">8500</b></td></tr><tr><td>VPCピアリング（同一/他リージョン）</td><td>9001/8500</td></tr><tr><td>IGW・VPN</td><td><b class=\"key\">1500</b></td></tr></table><ul><li>TGW経由でペイロードを増やす→ENIのMTUを<b class=\"key\">8500</b>に設定</li><li>パスMTU探索（経路上の最小MTUを調べる仕組み）にはICMP（制御用メッセージのプロトコル）「Fragmentation Needed」を<b class=\"key\">SG/NACLで許可</b>（NACL=サブネット単位の許可/拒否ルール）</li></ul>",
+       "oxIds": [
+        "c01-ox-012"
+       ]
+      },
+      {
+       "id": "c01-l03-p03",
+       "title": "アプライアンスモードと対称ルーティング",
+       "cont": false,
+       "html": "<p>ステートフル（往復を同一機器で追跡）な検査（FW=ファイアウォール、IDS=不正侵入検知）をTGW経由で行う設計。</p><ul><li>TGWは通常、送信元AZと同一AZのENIにトラフィックを送る→往復でAZが変わると<b class=\"key\">非対称</b>になりドロップ</li><li>検査/共有サービスVPCの<b class=\"key\">VPCアタッチメントでアプライアンスモード有効化</b>（アタッチメント=TGWとVPC等の接続）すると、フローが同一AZのENIに固定される</li><li>設定は<b class=\"key\">アタッチメント単位</b>。後から有効化可能</li><li>GWLB構成（GWLB=検査機器へ通信を振り分けるLB、GWLBE=その接続口）：検査VPCに<b class=\"key\">GWLB＋GWLBエンドポイント</b>、アプリ側RTの<b class=\"key\">デフォルトルート</b>をGWLBEへ</li></ul><p><b class=\"trap\">ひっかけ</b>：AZ間で通信が断続的に切れる → アプライアンスモード未設定を疑う。</p>",
+       "oxIds": [
+        "c01-ox-013"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nrectangle \"Spoke VPC A\" {\n  EC2(a, \"App A\", \"\")\n}\nrectangle \"Spoke VPC B\" {\n  EC2(b, \"App B\", \"\")\n}\nTransitGateway(tgw, \"Transit Gateway\", \"\")\nrectangle \"Inspection VPC\" {\n  rectangle \"AZ-a\" {\n    ElasticLoadBalancingNetworkLoadBalancer(fw1, \"FW appliance a\", \"\")\n  }\n  rectangle \"AZ-b\" {\n    ElasticLoadBalancingNetworkLoadBalancer(fw2, \"FW appliance b\", \"\")\n  }\n}\na --> tgw\nb --> tgw\ntgw --> fw1 : \"Appliance Mode\\n往復を同一AZに固定\"\ntgw ..> fw2\n@enduml"
+      }
+     ],
+     "html": "<ul><li>VPCピアリング=2つのVPCを直接つなぐ接続機能</li><li>2VPC間の<b class=\"key\">1対1</b>接続。同一/他アカウント・他リージョン可</li><li>CIDR<b class=\"key\">重複不可</b></li><li><b class=\"key\">推移的ルーティング不可</b>（A-B-CでAとCは通れない）</li><li>VPN/DX/IGW/エンドポイントのエッジ間ルーティング不可（ピア経由でオンプレやインターネットへ出られない）</li><li>双方のRTに<b class=\"key\">対向CIDR宛のルート</b>が必要</li><li>多数VPCのフルメッシュ（全組合せを個別接続）→<b class=\"key\">TGW</b>の方が運用容易</li></ul><p>同一リージョンのピアリングはTGWよりデータ処理料金が安い傾向。</p><p>MTU=1パケットで送れる最大バイト数。ジャンボフレーム=1500超の大きなMTU。</p><table><tr><th>経路</th><th>MTU</th></tr><tr><td>VPC内EC2間</td><td><b class=\"key\">9001</b>（ジャンボ）</td></tr><tr><td>TGW（VPCアタッチメント間・ピアリング）</td><td><b class=\"key\">8500</b></td></tr><tr><td>VPCピアリング（同一/他リージョン）</td><td>9001/<b class=\"key\">8500</b></td></tr><tr><td>IGW・VPN</td><td>1500</td></tr></table><ul><li>TGW経由でペイロードを増やす→ENIのMTUを<b class=\"key\">8500</b>に設定</li><li>パスMTU探索（経路上の最小MTUを調べる仕組み）にはICMP（制御用メッセージのプロトコル）「Fragmentation Needed」を<b class=\"key\">SG/NACLで許可</b>（NACL=サブネット単位の許可/拒否ルール）</li></ul><p>ステートフル（往復を同一機器で追跡）な検査（FW=ファイアウォール、IDS=不正侵入検知）をTGW経由で行う設計。</p><ul><li>TGWは通常、送信元AZと同一AZのENIにトラフィックを送る→往復でAZが変わると<b class=\"key\">非対称</b>になりドロップ</li><li>検査/共有サービスVPCの<b class=\"key\">VPCアタッチメントでアプライアンスモード有効化</b>（アタッチメント=TGWとVPC等の接続）すると、フローが同一AZのENIに固定される</li><li>設定は<b class=\"key\">アタッチメント単位</b>。後から有効化可能</li><li>GWLB構成（GWLB=検査機器へ通信を振り分けるLB、GWLBE=その接続口）：検査VPCに<b class=\"key\">GWLB＋GWLBエンドポイント</b>、アプリ側RTの<b class=\"key\">デフォルトルート</b>をGWLBEへ</li></ul><p><b class=\"trap\">ひっかけ</b>：AZ間で通信が断続的に切れる → アプライアンスモード未設定を疑う。</p>"
+    }
+   ],
+   "ox": [
+    {
+     "id": "c01-ox-001",
+     "text": "サブネットは複数のAZにまたがって作成できる。",
+     "answer": false,
+     "explain": "サブネットは<b class=\"key\">1つのAZ</b>内にのみ作成できる。AZ冗長化にはAZごとにサブネットを作る。",
+     "sec": "VPCとサブネットの基本",
+     "lesson": "c01-l01"
+    },
+    {
+     "id": "c01-ox-002",
+     "text": "ルートテーブルでは最長プレフィックス一致のルートが優先される。",
+     "answer": true,
+     "explain": "宛先が複数ルートに一致する場合、<b class=\"key\">最も長いプレフィックス</b>のルートが選ばれる。",
+     "sec": "VPCとサブネットの基本",
+     "lesson": "c01-l01"
+    },
+    {
+     "id": "c01-ox-003",
+     "text": "IPAMを使うと、VPCのIP使用率をCloudWatchアラームで監視できる。",
+     "answer": true,
+     "explain": "IPAMはVPC/サブネットをプールにインポートして使用状況を可視化し、<b class=\"key\">CloudWatchアラーム</b>→SNS通知で枯渇を事前検知できる。",
+     "sec": "セカンダリCIDRとIPAM",
+     "lesson": "c01-l01"
+    },
+    {
+     "id": "c01-ox-004",
+     "text": "既存サブネットのCIDRは後から拡張できる。",
+     "answer": false,
+     "explain": "サブネットCIDRは変更不可。IP不足は<b class=\"key\">新サブネット追加</b>やセカンダリCIDR追加で対応する。",
+     "sec": "セカンダリCIDRとIPAM",
+     "lesson": "c01-l01"
+    },
+    {
+     "id": "c01-ox-005",
+     "text": "Local Zoneのサブネットは、親リージョンのVPC内に作成して利用する。",
+     "answer": true,
+     "explain": "Local Zoneは<b class=\"key\">VPC内にサブネットを作る</b>だけで、リージョンのリソースと同一VPCとして通信できる。",
+     "sec": "サブネットサイズ設計とLocal Zones",
+     "lesson": "c01-l01"
+    },
+    {
+     "id": "c01-ox-006",
+     "text": "NATゲートウェイは単一AZに作れば全AZで冗長になる。",
+     "answer": false,
+     "explain": "NAT GWはAZ内冗長のみ。<b class=\"key\">AZごとに作成</b>し、同一AZのプライベートRTから参照させる。",
+     "sec": "NATゲートウェイの可用性と固定IP",
+     "lesson": "c01-l02"
+    },
+    {
+     "id": "c01-ox-007",
+     "text": "NATゲートウェイ経由の接続は、350秒アイドルで切断される。",
+     "answer": true,
+     "explain": "アイドル350秒で切断される。クライアントで<b class=\"key\">TCP keepalive</b>を短く設定する。",
+     "sec": "NATゲートウェイの可用性と固定IP",
+     "lesson": "c01-l02"
+    },
+    {
+     "id": "c01-ox-008",
+     "text": "プライベートNATゲートウェイはEIPとIGWを必要とする。",
+     "answer": false,
+     "explain": "プライベートNATはEIP不要でインターネットにも出ない。<b class=\"key\">TGW/VGW経由</b>でプライベート通信に使う。",
+     "sec": "プライベートNATゲートウェイ（CIDR重複解消）",
+     "lesson": "c01-l02"
+    },
+    {
+     "id": "c01-ox-009",
+     "text": "S3へのNAT費用を削減するには、ゲートウェイエンドポイントを作成しルートテーブルを更新する。",
+     "answer": true,
+     "explain": "S3ゲートウェイエンドポイントは<b class=\"key\">無料</b>で、ルートテーブルに追加することでNATを経由しなくなる。",
+     "sec": "VPCエンドポイントとNATコスト削減",
+     "lesson": "c01-l02"
+    },
+    {
+     "id": "c01-ox-010",
+     "text": "S3ゲートウェイエンドポイントは、DX経由でオンプレから直接利用できる。",
+     "answer": false,
+     "explain": "ゲートウェイ型は<b class=\"key\">VPC内のみ</b>。オンプレからはインターフェイス型を使う。",
+     "sec": "VPCエンドポイントとNATコスト削減",
+     "lesson": "c01-l02"
+    },
+    {
+     "id": "c01-ox-011",
+     "text": "VPCピアリングは推移的ルーティングをサポートする。",
+     "answer": false,
+     "explain": "ピアリングは<b class=\"key\">推移的ルーティング不可</b>。多数VPC接続にはTGWを使う。",
+     "sec": "VPCピアリングの特性",
+     "lesson": "c01-l03"
+    },
+    {
+     "id": "c01-ox-012",
+     "text": "TGW経由の通信で使えるMTUは最大9001バイトである。",
+     "answer": false,
+     "explain": "TGWのMTUは<b class=\"key\">8500バイト</b>。インターフェースMTUを8500に合わせる。",
+     "sec": "MTUとジャンボフレーム",
+     "lesson": "c01-l03"
+    },
+    {
+     "id": "c01-ox-013",
+     "text": "アプライアンスモードは、検査VPCのTGWアタッチメントで有効化する。",
+     "answer": true,
+     "explain": "<b class=\"key\">検査VPC側のアタッチメント</b>で有効にし、往復を同一AZのENIに固定する。",
+     "sec": "アプライアンスモードと対称ルーティング",
+     "lesson": "c01-l03"
+    }
+   ],
+   "mc": [
+    {
+     "id": "c01-ct-001",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "プライベートサブネットのEC2から外部SaaSへ通信している。SaaS側は送信元IPの許可リストを使用し、ASGによるスケールでも変更を最小にしたい。可用性も確保する。",
+     "choices": [
+      "各AZのパブリックサブネットにEIP付きNATゲートウェイを作成し、同一AZのプライベートRTから参照する",
+      "EC2にパブリックIPを自動割当てする",
+      "単一AZに1つNATを作り全AZから参照する",
+      "インターネットゲートウェイをプライベートRTに指定する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "NAT GWのEIPが送信元IPとなり固定される。AZ障害とAZ間通信を避けるため、AZごとにNAT GWを置き同一AZのRTから参照する。単一AZのNATはSPOF。IGW直接指定はパブリックIPが必要。",
+     "pages": "NATゲートウェイの可用性と固定IP"
+    },
+    {
+     "id": "c01-ct-002",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "NAT経由で7分かかるDBクエリの応答が、クライアントに届かず切断される。",
+     "choices": [
+      "クライアントでTCP keepaliveを350秒未満に設定する",
+      "NATゲートウェイをインスタンス型に変更する",
+      "NATのアイドルタイムアウトを15分に変更する",
+      "NACLでエフェメラルポートを許可する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "NAT GWはアイドル350秒で接続を切り、変更不可。keepaliveで無通信状態を作らないのが対処。",
+     "pages": "NATゲートウェイの可用性と固定IP"
+    },
+    {
+     "id": "c01-ct-003",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "プライベートサブネットからS3への通信でNAT GWのデータ処理料金が高額になっている。最もコスト効率の高い対処はどれか。",
+     "choices": [
+      "S3ゲートウェイエンドポイントを作成し、該当RTに関連付ける",
+      "S3インターフェイスエンドポイントを全AZに作成する",
+      "NAT GWをより大きなサイズに変更する",
+      "VPCピアリングでS3VPCに接続する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "ゲートウェイエンドポイントは無料で、ルートテーブル経由でNATを回避する。インターフェイス型は時間・データ課金が発生。NATにサイズ選択はない。",
+     "pages": "VPCエンドポイントとNATコスト削減"
+    },
+    {
+     "id": "c01-ct-004",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "買収先のオンプレ環境とCIDRが重複している。VPCからTGW経由で接続したいが、アプリのアドレスは変更できない。",
+     "choices": [
+      "VPCに重複しないセカンダリCIDRを追加し、そのサブネットにプライベートNATゲートウェイを配置する",
+      "パブリックNATゲートウェイにEIPを付与する",
+      "VPCピアリングを作成する",
+      "IPv6を有効化して代替する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "プライベートNAT GWが重複しない変換後アドレスで外部と通信する。パブリックNATはインターネット向け。ピアリングは重複CIDR不可。",
+     "pages": "プライベートNATゲートウェイ（CIDR重複解消）"
+    },
+    {
+     "id": "c01-ct-005",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "TGW経由のEC2間でペイロードを増やしてスループットを向上させたい。",
+     "choices": [
+      "両インスタンスのインターフェースMTUを8500に設定する",
+      "MTUを9001に設定する",
+      "MTUを1500に固定する",
+      "ICMPを全て拒否する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "TGWのMTU上限は8500。9001のまま送るとTGWで制限される。",
+     "pages": "MTUとジャンボフレーム"
+    },
+    {
+     "id": "c01-ct-006",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "共有サービスVPCのIDS経由でVPC間通信を検査している。AZをまたぐ通信が断続的に切れる。",
+     "choices": [
+      "共有サービスVPCのTGWアタッチメントでアプライアンスモードを有効化する",
+      "全VPCでアプライアンスモードを有効化する",
+      "IDSのインスタンスを増やす",
+      "NACLですべて許可する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "往復で別AZのENIを通ると状態不一致でドロップされる。検査VPC側アタッチメントのアプライアンスモードで同一AZに固定する。",
+     "pages": "アプライアンスモードと対称ルーティング"
+    },
+    {
+     "id": "c01-ct-007",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "多数のVPCを追加するたび、各VPCのルートテーブルへオンプレCIDRを追加している。更新作業を減らしたい。",
+     "choices": [
+      "カスタマー管理プレフィックスリストにCIDRを集約し、ルート宛先に参照する",
+      "VPCごとにスクリプトでルート追加する",
+      "TGWを廃止する",
+      "AWS管理プレフィックスリストを編集する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "リスト更新が参照するルートに自動反映される。AWS管理リストは編集不可。",
+     "pages": "カスタマー管理プレフィックスリスト"
+    },
+    {
+     "id": "c01-ct-008",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "VPCのIP枯渇を事前に検知したい。最も適切な構成はどれか。",
+     "choices": [
+      "VPC IPAMにプールを作成し使用状況を監視、CloudWatchアラームでSNS通知する",
+      "手動で定期的にサブネットを確認する",
+      "VPCフローログを分析する",
+      "Trusted Advisorのみ使用する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "IPAMはCIDR使用率を自動集計する。フローログはトラフィック分析用でIP使用率は測れない。",
+     "pages": "セカンダリCIDRとIPAM"
+    },
+    {
+     "id": "c01-ct-009",
+     "chapter": "VPC設計",
+     "lead": "次の記述のうち正しいものを2つ選びなさい。",
+     "body": "VPCピアリングについての記述。",
+     "choices": [
+      "CIDRが重複していても作成できる",
+      "推移的ルーティングは行われない",
+      "ピアリング先のVPN接続経由でオンプレへ到達できる",
+      "両VPCのRTに対向CIDRのルートが必要",
+      "リージョン間ピアリングは不可"
+     ],
+     "answer": [
+      2,
+      4
+     ],
+     "multi": 2,
+     "explain": "推移的・エッジ間ルーティング不可、CIDR重複不可、RT設定が必要。リージョン間・クロスアカウントは可能。",
+     "pages": "VPCピアリングの特性"
+    },
+    {
+     "id": "c01-ct-010",
+     "chapter": "VPC設計",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "リージョン外の特定都市で低遅延のワークロードを動かし、リージョンのVPCと双方向通信したい。最低コストの方法は。",
+     "choices": [
+      "Local Zoneをオプトインし、VPC CIDR内にサブネットを作成して配備する",
+      "Direct Connectを新設する",
+      "VPNを張る",
+      "別VPCにしてピアリングする"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "Local ZoneはVPCの延長としてサブネットを作成するだけで利用でき、追加接続は不要。",
+     "pages": "サブネットサイズ設計とLocal Zones"
+    }
+   ]
+  },
+  {
+   "no": 2,
+   "title": "ハイブリッド接続（Direct Connect / Site-to-Site VPN / Transit Gateway）",
+   "headingCount": 7,
+   "basePages": 28,
+   "lessons": [
+    {
+     "id": "c02-l01",
+     "title": "Direct Connect の基本",
+     "sections": [
+      "接続形態",
+      "VIF",
+      "冗長性",
+      "DXゲートウェイ"
+     ],
+     "pages": [
+      {
+       "id": "c02-l01-p01",
+       "title": "接続形態とルーター要件",
+       "cont": false,
+       "html": "<h5>用語</h5><ul><li>Direct Connect（DX）=オンプレとAWSを結ぶ専用線接続</li><li>VIF=DX上に作る論理接続（仮想インターフェイス）</li><li>LAG=複数の物理接続を束ねて1本として扱う機能</li><li>MACsec=イーサネット区間の暗号化規格</li><li>APNパートナー=AWSのパートナー事業者</li></ul><table><tr><th>種別</th><th>速度</th><th>特徴</th></tr><tr><td>専用接続</td><td>1/10/100/400Gbps</td><td>お客様専用ポート。LAG・MACsec・VIF複数作成可</td></tr><tr><td><b class=\"key\">ホスト接続</b></td><td>50Mbps〜25Gbps</td><td>APNパートナーが提供。<b class=\"key\">1接続につきVIF1つ</b></td></tr></table><h5>オンプレルーター側の最小要件</h5><ul><li>シングルモードファイバー（1Gbps＝1000BASE-LX、10G＝10GBASE-LR）</li><li><b class=\"key\">802.1Q VLAN</b>（VLAN=1本の回線を論理分割する技術）対応</li><li><b class=\"key\">BGPとBGP MD5認証</b>（ピアIPを指定したBGPセッション）</li><li>自動ネゴシエーション無効・ポート速度/全二重を明示（1Gbpsは例外）</li></ul><p><b class=\"trap\">ひっかけ</b>：<b class=\"key\">マルチモードファイバーは非対応</b>。</p>",
+       "oxIds": [
+        "c02-ox-001"
+       ]
+      },
+      {
+       "id": "c02-l01-p02",
+       "title": "仮想インターフェイス（VIF）の種類",
+       "cont": false,
+       "html": "<table><tr><th>VIF</th><th>到達先</th><th>主な用途</th></tr><tr><td><b class=\"key\">プライベートVIF</b></td><td>VGW／DXゲートウェイ（DXGW=DXを複数VPC/TGWへつなぐ中継）経由のVPC</td><td>VPCのプライベートIPへ接続</td></tr><tr><td><b class=\"key\">パブリックVIF</b></td><td>AWSのパブリックエンドポイント（S3等）</td><td>パブリックIPのサービス。VPN over DXの土台</td></tr><tr><td><b class=\"key\">トランジットVIF</b></td><td>DXGW経由のTransit Gateway</td><td>多数VPC・マルチリージョン</td></tr></table><ul><li>プライベートVIFはVPC（VGW）単位。VPC数が増えると<b class=\"key\">VIF/VPC上限</b>に当たる→TGW＋トランジットVIFで集約</li><li>プライベートVIF＋S3ゲートウェイEP（EP=エンドポイント）だけでは<b class=\"key\">オンプレからS3へ届かない</b>（EPはVPC内のみ）</li><li>オンプレ→S3：パブリックVIF、またはプライベートVIF上のインターフェイスEP</li></ul>",
+       "oxIds": [
+        "c02-ox-002"
+       ]
+      },
+      {
+       "id": "c02-l01-p03",
+       "title": "DXの冗長性設計",
+       "cont": false,
+       "html": "<table><tr><th>目的</th><th>構成</th></tr><tr><td>最大の耐障害性</td><td><b class=\"key\">2つ以上のDXロケーション</b>（DX接続を収容する拠点データセンター）、各ロケーションに<b class=\"key\">別ルーター＋別接続</b>（例：2拠点×2本＝4本）</td></tr><tr><td>帯域拡大</td><td><b class=\"key\">LAG</b>（同一速度・同一ロケーション・<b class=\"key\">最大4本（100Gbpsポートは2本）</b>）や複数接続の追加</td></tr><tr><td>コスト重視のバックアップ</td><td>VPNをバックアップに（帯域・遅延は劣る）</td></tr></table><ul><li>DX接続の障害に備え、拠点ごとに別ロケーションの接続を持つ</li><li>10Gbps超が必要で最小コスト→拠点ごとに別ロケーションの接続を複数本＋LAG</li><li>リモート従業員のVPNトラフィック増でDXが遅い→VPNではなく<b class=\"key\">DX帯域の増強</b>（追加接続/LAG）</li></ul>",
+       "oxIds": [
+        "c02-ox-003"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nrectangle \"On-premises DC\" {\n  Traditionalserver(r1, \"Router 1\", \"\")\n  Traditionalserver(r2, \"Router 2\", \"\")\n}\nrectangle \"DX Location A\" {\n  DirectConnect(a, \"DX 10G x2 (LAG)\", \"\")\n}\nrectangle \"DX Location B\" {\n  DirectConnect(b, \"DX 10G x2 (LAG)\", \"\")\n}\nrectangle \"AWS Region\" {\n  rectangle \"DX Gateway\" as dxgw\n  TransitGateway(tgw, \"Transit Gateway\", \"\")\n}\nr1 --> a\nr2 --> b\na --> dxgw : \"Transit VIF\"\nb --> dxgw : \"Transit VIF\"\ndxgw --> tgw\n@enduml"
+      },
+      {
+       "id": "c02-l01-p04",
+       "title": "Direct Connectゲートウェイ（DXGW）",
+       "cont": false,
+       "html": "<ul><li>DXGWは<b class=\"key\">グローバル</b>リソース。複数リージョンのVPC（VGW）／TGWに接続</li><li>オンプレ⇔VPC・TGWは可。VPC間・DXGW越しのDX⇔DX（SiteLink（DX拠点間を直接つなぐ機能）無し）は不可</li><li>TGWとの関連付けは<b class=\"key\">トランジットVIF</b>、VGWとはプライベートVIF</li><li><b class=\"key\">Allowed prefixes</b>：TGW関連付けごとにオンプレへ広報（BGPで経路を相手へ知らせること）するCIDRを指定（最大<b class=\"key\">200</b>）。集約CIDRで枠を節約</li><li>クロスアカウント：TGW所有者が関連付け提案→DXGW所有者が承認</li></ul><p>例：買収先B社のTGWをA社のDXGWに繋ぐ→B社が<b class=\"key\">関連付け提案</b>を作成、A社が承認。</p>",
+       "oxIds": [
+        "c02-ox-004"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nTraditionalserver(op, \"On-premises\", \"\")\nDirectConnect(dx, \"Direct Connect\", \"\")\nrectangle \"DX Gateway (global)\" as dxgw\nrectangle \"us-east-1\" {\n  TransitGateway(tgw1, \"TGW\", \"\")\n  EC2(v1, \"VPCs\", \"\")\n}\nrectangle \"eu-west-1\" {\n  TransitGateway(tgw2, \"TGW\", \"\")\n  EC2(v2, \"VPCs\", \"\")\n}\nop --> dx\ndx --> dxgw : \"Transit VIF\"\ndxgw --> tgw1\ndxgw --> tgw2\ntgw1 --> v1\ntgw2 --> v2\ntgw1 <..> tgw2 : \"TGW Peering\"\n@enduml"
+      }
+     ],
+     "html": "<h5>用語</h5><ul><li>Direct Connect（DX）=オンプレとAWSを結ぶ専用線接続</li><li>VIF=DX上に作る論理接続（仮想インターフェイス）</li><li>LAG=複数の物理接続を束ねて1本として扱う機能</li><li>MACsec=イーサネット区間の暗号化規格</li><li>APNパートナー=AWSのパートナー事業者</li></ul><table><tr><th>種別</th><th>速度</th><th>特徴</th></tr><tr><td><b class=\"key\">専用接続</b></td><td>1/10/100Gbps</td><td>お客様専用ポート。LAG・MACsec・VIF複数作成可</td></tr><tr><td><b class=\"key\">ホスト接続</b></td><td>50Mbps〜25Gbps</td><td>APNパートナーが提供。<b class=\"key\">1接続につきVIF1つ</b></td></tr></table><h5>オンプレルーター側の最小要件</h5><ul><li>シングルモードファイバー（1Gbps＝1000BASE-LX、10G＝10GBASE-LR）</li><li><b class=\"key\">802.1Q VLAN</b>（VLAN=1本の回線を論理分割する技術）対応</li><li><b class=\"key\">BGPとBGP MD5認証</b>（ピアIPを指定したBGPセッション）</li><li>自動ネゴシエーション無効・ポート速度/全二重を明示（1Gbpsは例外）</li></ul><p><b class=\"trap\">ひっかけ</b>：マルチモードファイバーは非対応。</p><table><tr><th>VIF</th><th>到達先</th><th>主な用途</th></tr><tr><td><b class=\"key\">プライベートVIF</b></td><td>VGW／DXゲートウェイ（DXGW=DXを複数VPC/TGWへつなぐ中継）経由のVPC</td><td>VPCのプライベートIPへ接続</td></tr><tr><td><b class=\"key\">パブリックVIF</b></td><td>AWSのパブリックエンドポイント（S3等）</td><td>パブリックIPのサービス。VPN over DXの土台</td></tr><tr><td><b class=\"key\">トランジットVIF</b></td><td>DXGW経由のTransit Gateway</td><td>多数VPC・マルチリージョン</td></tr></table><ul><li>プライベートVIFはVPC（VGW）単位。VPC数が増えると<b class=\"key\">VIF/VPC上限</b>に当たる→TGW＋トランジットVIFで集約</li><li>プライベートVIF＋S3ゲートウェイEP（EP=エンドポイント）だけでは<b class=\"key\">オンプレからS3へ届かない</b>（EPはVPC内のみ）</li><li>オンプレ→S3：パブリックVIF、またはプライベートVIF上のインターフェイスEP</li></ul><table><tr><th>目的</th><th>構成</th></tr><tr><td>最大の耐障害性</td><td><b class=\"key\">2つ以上のDXロケーション</b>（DX接続を収容する拠点データセンター）、各ロケーションに<b class=\"key\">別ルーター＋別接続</b>（例：2拠点×2本＝4本）</td></tr><tr><td>帯域拡大</td><td><b class=\"key\">LAG</b>（同一速度・同一ロケーション・最大4本）や複数接続の追加</td></tr><tr><td>コスト重視のバックアップ</td><td>VPNをバックアップに（帯域・遅延は劣る）</td></tr></table><ul><li>DX接続の障害に備え、拠点ごとに<b class=\"key\">別ロケーション</b>の接続を持つ</li><li>10Gbps超が必要で最小コスト→拠点ごとに別ロケーションの接続を複数本＋LAG</li><li>リモート従業員のVPNトラフィック増でDXが遅い→VPNではなく<b class=\"key\">DX帯域の増強</b>（追加接続/LAG）</li></ul><ul><li>DXGWは<b class=\"key\">グローバル</b>リソース。複数リージョンのVPC（VGW）／TGWに接続</li><li>オンプレ⇔VPC・TGWは可。VPC間・DXGW越しのDX⇔DX（SiteLink（DX拠点間を直接つなぐ機能）無し）は不可</li><li>TGWとの関連付けは<b class=\"key\">トランジットVIF</b>、VGWとはプライベートVIF</li><li><b class=\"key\">Allowed prefixes</b>：TGW関連付けごとにオンプレへ広報（BGPで経路を相手へ知らせること）するCIDRを指定（最大<b class=\"key\">200</b>）。集約CIDRで枠を節約</li><li>クロスアカウント：TGW所有者が関連付け提案→DXGW所有者が承認</li></ul><p>例：買収先B社のTGWをA社のDXGWに繋ぐ→B社が<b class=\"key\">関連付け提案</b>を作成、A社が承認。</p>"
+    },
+    {
+     "id": "c02-l02",
+     "title": "Direct Connect の経路制御とフェイルオーバー",
+     "sections": [
+      "BGP優先度",
+      "BFD",
+      "経路広報制限",
+      "マルチリージョン"
+     ],
+     "pages": [
+      {
+       "id": "c02-l02-p01",
+       "title": "BGP経路選択（AWS→オンプレ方向）",
+       "cont": false,
+       "html": "<p>AWSは次の順で経路を選択する。</p><ul><li>①<b class=\"key\">最長プレフィックス一致</b>（/24 は /16 より優先）</li><li>②<b class=\"key\">ローカルプリファレンス</b>（LP=経路の優先度を示す値で大きいほど優先。BGPコミュニティ=経路に付けるタグで指定）</li><li>③<b class=\"key\">AS_PATH</b>（経路が通過したAS番号（ASN）の列。短い方）</li></ul><table><tr><th>コミュニティ</th><th>意味</th></tr><tr><td><b class=\"key\">7224:7300</b></td><td>高優先（プライマリ）</td></tr><tr><td>7224:7200</td><td>中</td></tr><tr><td><b class=\"key\">7224:7100</b></td><td>低優先（セカンダリ）</td></tr></table><ul><li>AS_PATHプリペンド（自AS番号を重ねて経路を長く見せる）は②が同値のとき有効。複数経路で同一プレフィックスのとき、劣後側にプリペンド</li><li>オンプレ→AWS方向はお客様ルーターのローカルプリファレンスで制御（例：2本目はフェイルオーバー専用→2本目側のLPを下げる）</li></ul>",
+       "oxIds": [
+        "c02-ox-005"
+       ]
+      },
+      {
+       "id": "c02-l02-p02",
+       "title": "BFDによる高速フェイルオーバー",
+       "cont": false,
+       "html": "<ul><li>BGPのデフォルトHold timeは<b class=\"key\">90秒</b>（Hold time=無応答で切断と判定するまでの時間）→障害検知に最大約90秒</li><li>BGPタイマー調整は限界あり→<b class=\"key\">BFD</b>（BGPより高速に障害検知するプロトコル）を使う</li><li>AWS側（DXエンドポイント）はBFD応答対応済み。お客様ルーターで<b class=\"key\">BFDを有効化</b>すれば、検知が<b class=\"key\">秒単位（1秒未満）</b>に短縮</li><li>プライベート/トランジット/パブリックVIFのBGPピアで利用可</li></ul><p><b class=\"trap\">ひっかけ</b>：「BGPキープアライブ（生存確認）短縮」よりBFDが正解になりやすい。<b class=\"key\">AWS側設定不要</b>。</p>",
+       "oxIds": [
+        "c02-ox-006"
+       ]
+      },
+      {
+       "id": "c02-l02-p03",
+       "title": "BGP広報数の上限と経路集約",
+       "cont": false,
+       "html": "<ul><li>お客様→AWS：プライベート/トランジットVIFは<b class=\"key\">既定100経路</b>（プレフィックス制御で最大1,000）まで。超過で<b class=\"key\">BGPセッションが切断</b></li><li>対処：オンプレルーターで<b class=\"key\">経路を集約（サマライズ）</b>して広報数を減らす</li><li>AWS→オンプレ（DXGW/TGW）：<b class=\"key\">Allowed prefixes</b>で広報CIDRを指定。枠が足りない場合は<b class=\"key\">集約CIDR</b>を使う</li><li>パブリックVIFは自社所有パブリックプレフィックスを広報</li></ul><p>集約は運用負荷が最小で、ルート追加のたびに設定変更せずに済む。</p>",
+       "oxIds": [
+        "c02-ox-007"
+       ]
+      },
+      {
+       "id": "c02-l02-p04",
+       "title": "マルチリージョンでの経路設計",
+       "cont": false,
+       "html": "<ul><li>各リージョンのVPC固有CIDRは<b class=\"key\">そのリージョン側からのみ</b>広報</li><li>加えて全体の<b class=\"key\">集約CIDR</b>も広報→リージョン障害時、集約経路で別リージョン経由に迂回（最長一致の性質）</li><li>2リージョンTGW間は<b class=\"key\">TGWピアリング</b>（TGW同士の接続。静的ルート）で相互到達</li><li>トランジットVIF×DXGW×リージョン別TGW関連付けで<b class=\"key\">1本のDXから全リージョン</b>に到達</li></ul><p>集約プレフィックスを使う変更でも、トラフィックの経路目標（優先リージョン）は変えない。</p>",
+       "oxIds": [
+        "c02-ox-008"
+       ]
+      }
+     ],
+     "html": "<p>AWSは次の順で経路を選択する。</p><ul><li>①<b class=\"key\">最長プレフィックス一致</b>（/24 は /16 より優先）</li><li>②ローカルプリファレンス（LP=経路の優先度を示す値で大きいほど優先。BGPコミュニティ=経路に付けるタグで指定）</li><li>③<b class=\"key\">AS_PATH</b>（経路が通過したAS番号（ASN）の列。短い方）</li></ul><table><tr><th>コミュニティ</th><th>意味</th></tr><tr><td>7224:7300</td><td><b class=\"key\">高</b>優先（プライマリ）</td></tr><tr><td>7224:7200</td><td>中</td></tr><tr><td>7224:7100</td><td><b class=\"key\">低</b>優先（セカンダリ）</td></tr></table><ul><li>AS_PATHプリペンド（自AS番号を重ねて経路を長く見せる）は②が同値のとき有効。複数経路で同一プレフィックスのとき、劣後側にプリペンド</li><li>オンプレ→AWS方向はお客様ルーターの<b class=\"key\">ローカルプリファレンス</b>で制御（例：2本目はフェイルオーバー専用→2本目側のLPを下げる）</li></ul><ul><li>BGPのデフォルトHold timeは<b class=\"key\">90秒</b>（Hold time=無応答で切断と判定するまでの時間）→障害検知に最大約90秒</li><li>BGPタイマー調整は限界あり→<b class=\"key\">BFD</b>（BGPより高速に障害検知するプロトコル）を使う</li><li>AWS側（DXエンドポイント）は<b class=\"key\">BFD応答対応済み</b>。お客様ルーターで<b class=\"key\">BFDを有効化</b>すれば、検知が<b class=\"key\">秒単位（1秒未満）</b>に短縮</li><li>プライベート/トランジット/パブリックVIFのBGPピアで利用可</li></ul><p><b class=\"trap\">ひっかけ</b>：「BGPキープアライブ（生存確認）短縮」よりBFDが正解になりやすい。AWS側設定不要。</p><ul><li>お客様→AWS：プライベート/トランジットVIFは<b class=\"key\">100経路</b>まで。超過で<b class=\"key\">BGPセッションが切断</b></li><li>対処：オンプレルーターで<b class=\"key\">経路を集約（サマライズ）</b>して広報数を減らす</li><li>AWS→オンプレ（DXGW/TGW）：<b class=\"key\">Allowed prefixes</b>で広報CIDRを指定。枠が足りない場合は<b class=\"key\">集約CIDR</b>を使う</li><li>パブリックVIFは自社所有パブリックプレフィックスを広報</li></ul><p>集約は運用負荷が最小で、ルート追加のたびに設定変更せずに済む。</p><ul><li>各リージョンのVPC固有CIDRは<b class=\"key\">そのリージョン側からのみ</b>広報</li><li>加えて全体の<b class=\"key\">集約CIDR</b>も広報→リージョン障害時、集約経路で別リージョン経由に迂回（最長一致の性質）</li><li>2リージョンTGW間は<b class=\"key\">TGWピアリング</b>（TGW同士の接続。静的ルート）で相互到達</li><li>トランジットVIF×DXGW×リージョン別TGW関連付けで<b class=\"key\">1本のDXから全リージョン</b>に到達</li></ul><p>集約プレフィックスを使う変更でも、トラフィックの経路目標（優先リージョン）は変えない。</p>"
+    },
+    {
+     "id": "c02-l03",
+     "title": "DXの暗号化・SiteLink・移行",
+     "sections": [
+      "MACsec",
+      "VPN over DX",
+      "SiteLink",
+      "移行"
+     ],
+     "pages": [
+      {
+       "id": "c02-l03-p01",
+       "title": "MACsec（レイヤー2暗号化）",
+       "cont": false,
+       "html": "<ul><li>DX接続区間（ルーター⇔AWSデバイス）を<b class=\"key\">レイヤー2</b>（イーサネット層）で暗号化。帯域に影響しない</li><li>対象：専用接続の<b class=\"key\">MACsec対応ポート</b>（10G/100G/400G）。ホスト接続・パートナー提供のホスト型は不可。<b class=\"key\">ホスト接続は対象外</b></li><li>手順：①MACsec対応接続を作成→②CKN/CAKペア（MACsec用の鍵名/鍵）を作成し接続に関連付け→③暗号化モード（should_encrypt／must_encrypt）設定→④<b class=\"key\">オンプレルーターに同じキー</b>を設定</li><li>LAGでも利用可</li><li>鍵漏えい疑い→<b class=\"key\">新しいCKN/CAK</b>を作成・関連付けしてキー入れ替え</li></ul><p>既存接続がMACsec対応かは接続情報で確認。非対応なら対応ポートで新規接続を作る。</p>",
+       "oxIds": [
+        "c02-ox-009"
+       ]
+      },
+      {
+       "id": "c02-l03-p02",
+       "title": "VPN over DX（IPsec暗号化）",
+       "cont": false,
+       "html": "<table><tr><th>構成</th><th>VIF</th><th>VPN終端</th><th>特徴</th></tr><tr><td>パブリックVIF上のVPN</td><td><b class=\"key\">パブリックVIF</b></td><td>VGW/TGWのパブリックIP</td><td>ホスト接続でも可。DX専用帯域＋IPsec（IP通信の暗号化規格）</td></tr><tr><td><b class=\"key\">Private IP VPN</b></td><td><b class=\"key\">トランジットVIF</b></td><td><b class=\"key\">TGW</b>（プライベートIP）</td><td>パブリックIP不要。TGWにプライベートCIDRを割当て</td></tr></table><ul><li>全パケット暗号化必須で拠点ごとにDX→各DXにパブリックVIF＋Site-to-Site VPN（拠点とAWSを暗号化トンネルで結ぶ接続）</li><li>インターネット不可＋転送時暗号化：トランジットVIF上のPrivate IP VPN→TGW→VPCのS3<b class=\"key\">インターフェイスEP</b></li><li>APNパートナー経由で専用帯域＋暗号化→ホスト接続＋パブリックVIF＋VPN</li></ul>",
+       "oxIds": [
+        "c02-ox-010"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nTraditionalserver(op, \"On-prem CGW\", \"\")\nDirectConnect(dx, \"Direct Connect\", \"\")\nrectangle \"DX Gateway\" as dxgw\nTransitGateway(tgw, \"Transit Gateway\", \"\")\nEC2(vpc, \"VPC (S3 Interface EP)\", \"\")\nop --> dx : \"Transit VIF\"\ndx --> dxgw\ndxgw --> tgw\nop <..> tgw : \"Private IP VPN (IPsec)\"\ntgw --> vpc\n@enduml"
+      },
+      {
+       "id": "c02-l03-p03",
+       "title": "Direct Connect SiteLink",
+       "cont": false,
+       "html": "<ul><li>DX拠点間（オンプレDC⇔DC）を<b class=\"key\">AWSグローバルバックボーン</b>（AWS自社の世界規模ネットワーク）経由で直接接続</li><li><b class=\"key\">プライベートVIFまたはトランジットVIF</b>で有効化（DXGW必須）</li><li>AWSリージョンを経由せず最短経路。専用回線の<b class=\"key\">迂回路</b>としても利用可</li><li>買収先のDXと既存DXの接続→<b class=\"key\">既存DXGWに新VIFを関連付けSiteLink有効化</b>が最小運用</li></ul><p>既存VIFで有効化するだけ。追加機器は不要。</p>",
+       "oxIds": [
+        "c02-ox-011"
+       ]
+      },
+      {
+       "id": "c02-l03-p04",
+       "title": "DXの移行・バックアップ設計",
+       "cont": false,
+       "html": "<ul><li>DCを移転（例：バージニア→NY）：<b class=\"key\">新ホスト接続＋新プライベートVIFを既存DXGWへ接続</b>、BGPで<b class=\"key\">バックアップ経路</b>（LP低/プリペンド）にして検証後に切替え→ダウンタイム最小</li><li>DX開通待ち：<b class=\"key\">TGW＋複数VPN（ECMP）</b>（ECMP=同一宛先への複数経路で負荷分散）で暫定帯域確保</li><li>2リージョンVPC×800Mbps：DX＋DXGW＋プライベートVIFで複数VPCに接続</li><li>プライベートVIFは<b class=\"key\">VIF上限</b>があるため、数が多ければTGW＋トランジットVIFへ</li></ul><p>構成変更時は<b class=\"key\">まず新経路を低優先で並行稼働</b>させ、切替え後に旧経路を撤去する。</p>",
+       "oxIds": []
+      }
+     ],
+     "html": "<ul><li>DX接続区間（ルーター⇔AWSデバイス）を<b class=\"key\">レイヤー2</b>（イーサネット層）で暗号化。帯域に影響しない</li><li>対象：<b class=\"key\">専用接続</b>の<b class=\"key\">MACsec対応ポート</b>（10G/100G）。ホスト接続は対象外</li><li>手順：①MACsec対応接続を作成→②CKN/CAKペア（MACsec用の鍵名/鍵）を作成し接続に関連付け→③暗号化モード（should_encrypt／must_encrypt）設定→④<b class=\"key\">オンプレルーターに同じキー</b>を設定</li><li>LAGでも利用可</li><li>鍵漏えい疑い→<b class=\"key\">新しいCKN/CAK</b>を作成・関連付けしてキー入れ替え</li></ul><p>既存接続がMACsec対応かは接続情報で確認。非対応なら対応ポートで新規接続を作る。</p><table><tr><th>構成</th><th>VIF</th><th>VPN終端</th><th>特徴</th></tr><tr><td>パブリックVIF上のVPN</td><td><b class=\"key\">パブリックVIF</b></td><td>VGW/TGWのパブリックIP</td><td>ホスト接続でも可。DX専用帯域＋IPsec（IP通信の暗号化規格）</td></tr><tr><td>Private IP VPN</td><td><b class=\"key\">トランジットVIF</b></td><td><b class=\"key\">TGW</b>（プライベートIP）</td><td>パブリックIP不要。TGWにプライベートCIDRを割当て</td></tr></table><ul><li>全パケット暗号化必須で拠点ごとにDX→各DXにパブリックVIF＋Site-to-Site VPN（拠点とAWSを暗号化トンネルで結ぶ接続）</li><li>インターネット不可＋転送時暗号化：トランジットVIF上のPrivate IP VPN→TGW→VPCのS3<b class=\"key\">インターフェイスEP</b></li><li>APNパートナー経由で専用帯域＋暗号化→ホスト接続＋パブリックVIF＋VPN</li></ul><ul><li>DX拠点間（オンプレDC⇔DC）を<b class=\"key\">AWSグローバルバックボーン</b>（AWS自社の世界規模ネットワーク）経由で直接接続</li><li><b class=\"key\">プライベートVIFまたはトランジットVIF</b>で有効化（DXGW必須）</li><li>AWSリージョンを経由せず最短経路。専用回線の<b class=\"key\">迂回路</b>としても利用可</li><li>買収先のDXと既存DXの接続→<b class=\"key\">既存DXGWに新VIFを関連付けSiteLink有効化</b>が最小運用</li></ul><p>既存VIFで有効化するだけ。追加機器は不要。</p><ul><li>DCを移転（例：バージニア→NY）：<b class=\"key\">新ホスト接続＋新プライベートVIFを既存DXGWへ接続</b>、BGPで<b class=\"key\">バックアップ経路</b>（LP低/プリペンド）にして検証後に切替え→ダウンタイム最小</li><li>DX開通待ち：<b class=\"key\">TGW＋複数VPN（ECMP）</b>（ECMP=同一宛先への複数経路で負荷分散）で暫定帯域確保</li><li>2リージョンVPC×800Mbps：DX＋DXGW＋プライベートVIFで複数VPCに接続</li><li>プライベートVIFは<b class=\"key\">VIF上限</b>があるため、数が多ければTGW＋トランジットVIFへ</li></ul><p>構成変更時は<b class=\"key\">まず新経路を低優先で並行稼働</b>させ、切替え後に旧経路を撤去する。</p>"
+    },
+    {
+     "id": "c02-l04",
+     "title": "Site-to-Site VPN",
+     "sections": [
+      "VPN基本",
+      "DPD",
+      "ECMP",
+      "Accelerated VPN",
+      "証明書認証"
+     ],
+     "pages": [
+      {
+       "id": "c02-l04-p01",
+       "title": "Site-to-Site VPNの基本",
+       "cont": false,
+       "html": "<table><tr><th>項目</th><th>内容</th></tr><tr><td>構成要素</td><td><b class=\"key\">VGW or TGW</b>（AWS側）、カスタマーゲートウェイ（CGW）（オンプレ側）</td></tr><tr><td>トンネル</td><td>1接続＝<b class=\"key\">2本</b>（別AZ）。1本あたり<b class=\"key\">最大1.25Gbps</b>（Large Bandwidthトンネルは最大5Gbps）</td></tr><tr><td>ルーティング</td><td>動的（BGP）または静的</td></tr><tr><td>IKE</td><td>IKEv1/IKEv2（IKE=IPsecの鍵交換プロトコル）、IPsec</td></tr><tr><td>VGW終端</td><td>VPC1つ専用。ECMP非対応</td></tr><tr><td>TGW終端</td><td>複数VPC、ECMP、アクセラレーションが可能</td></tr></table><ul><li>CGWは冗長のため<b class=\"key\">複数台・複数ISP</b>（ISP=回線事業者）で別VPNを作成</li><li>BGPならVPC CIDR追加時も自動追随（TGWはVPCアタッチメントからVPNのRTへ伝播有効化）</li><li>静的ルートは拠点サブネット追加のたびに更新が必要→<b class=\"key\">BGPへ変更</b>で運用削減</li></ul>",
+       "oxIds": [
+        "c02-ox-012"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nTraditionalserver(cgw1, \"CGW 1 (ISP-A)\", \"\")\nTraditionalserver(cgw2, \"CGW 2 (ISP-B)\", \"\")\nTransitGateway(tgw, \"Transit Gateway\", \"\")\nEC2(vpc, \"VPCs\", \"\")\ncgw1 --> tgw : \"VPN-1 (2 tunnels)\"\ncgw2 --> tgw : \"VPN-2 (2 tunnels)\"\ntgw --> vpc\n@enduml"
+      },
+      {
+       "id": "c02-l04-p02",
+       "title": "DPD・再確立・監視",
+       "cont": false,
+       "html": "<ul><li><b class=\"key\">DPD</b>（Dead Peer Detection＝VPN対向の死活確認）：タイムアウト時のアクション＝clear（既定）/none/restart</li><li>断続切断でIKEセッションが落ちる→DPDタイムアウトアクションを<b class=\"key\">restart</b>に設定し再確立</li><li>スタートアクション：<b class=\"key\">start</b>ならAWS側から確立を開始、add ならオンプレ側からのトラフィックで確立</li><li>監視：CloudWatch <b class=\"key\">TunnelState</b>（1=UP、0=DOWN）。VPN単位では0.5が片トンネルUP</li><li>単一CGW・単一ISPのVPN断を検知→各VPNにTunnelState&lt;1のアラーム＋第2CGW/ISPのVPN</li></ul><p>通知漏れ防止には<b class=\"key\">アラーム→SNS</b>を必ず設定。</p>",
+       "oxIds": [
+        "c02-ox-013"
+       ]
+      },
+      {
+       "id": "c02-l04-p03",
+       "title": "ECMPと帯域拡大",
+       "cont": false,
+       "html": "<ul><li><b class=\"key\">TGW</b>の同一宛先に複数VPNトンネル→ECMPで負荷分散（<b class=\"key\">合計最大約50Gbps</b>）</li><li>要件：VPNアタッチメントで<b class=\"key\">ECMPサポート有効</b>、BGP（動的ルーティング）、AS_PATH長・プレフィックスが<b class=\"key\">同一</b></li><li>静的ルートのVPNは<b class=\"key\">ECMP不可</b></li><li>往復が別トンネルを通るとオンプレのステートフルFWでドロップ→CGW側のトンネル選択設計も揃える</li><li>VPN遅延短縮・帯域拡大：TGWでECMP＋DXなど高帯域経路の追加</li></ul><p>VGW終端のVPNはECMP非対応（1接続の2トンネルはアクティブ/スタンバイ）。</p>",
+       "oxIds": [
+        "c02-ox-014"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nTraditionalserver(cgw, \"CGW\", \"\")\nTransitGateway(tgw, \"Transit Gateway (ECMP有効)\", \"\")\nEC2(vpc, \"VPCs\", \"\")\ncgw --> tgw : \"VPN1 tunnel 1.25G\"\ncgw --> tgw : \"VPN1 tunnel 1.25G\"\ncgw --> tgw : \"VPN2 tunnel 1.25G\"\ncgw --> tgw : \"VPN2 tunnel 1.25G\"\ntgw --> vpc\n@enduml"
+      },
+      {
+       "id": "c02-l04-p04",
+       "title": "アクセラレーテッドSite-to-Site VPN",
+       "cont": false,
+       "html": "<ul><li><b class=\"key\">AWS Global Accelerator</b>（AWSのエッジ拠点経由で高速化するサービス）のエッジ経由で最寄りのエッジからAWSバックボーンに入る→インターネット経路より<b class=\"key\">低遅延・安定</b></li><li>対象は<b class=\"key\">TGW終端のVPNのみ</b>（VGW不可）</li><li>作成時にのみ有効化可。既存VPNは後から切替不可→<b class=\"key\">新規VPNを作成</b>して移行</li><li>大陸間（アジアDC→us-east-1等）や混雑回避に有効</li><li>複数アカウントのVPC：TGWを<b class=\"key\">RAMで共有</b>し、アクセラレーテッドVPN</li></ul><p><b class=\"trap\">ひっかけ</b>：VGWの既存VPNでアクセラレーションを後付け有効化は不可。</p>",
+       "oxIds": [
+        "c02-ox-015"
+       ]
+      },
+      {
+       "id": "c02-l04-p05",
+       "title": "証明書認証とプライベートVPN",
+       "cont": false,
+       "html": "<ul><li>事前共有鍵（PSK）の代わりに<b class=\"key\">ACM Private CA</b>（AWSのプライベート認証局サービス）発行の証明書でCGWを認証できる</li><li>証明書認証は<b class=\"key\">IKEv2</b>で利用</li><li>オンプレに<b class=\"key\">固定パブリックIPがない</b>場合の確立に有効（証明書でCGWを識別）。CGWのIPアドレス指定は任意で、未指定ならIPはチェックされない</li><li>EC2をオンプレ拡張として使い通信を全てオンプレFW経由に：サーバーは<b class=\"key\">プライベートサブネット</b>、VPNでオンプレへデフォルトルートを向ける</li></ul><p>Private IP VPNは<b class=\"key\">DXのトランジットVIF</b>が前提（前ページ参照）。</p>",
+       "oxIds": [
+        "c02-ox-016"
+       ]
+      }
+     ],
+     "html": "<table><tr><th>項目</th><th>内容</th></tr><tr><td>構成要素</td><td><b class=\"key\">VGW or TGW</b>（AWS側）、カスタマーゲートウェイ（CGW）（オンプレ側）</td></tr><tr><td>トンネル</td><td>1接続＝<b class=\"key\">2本</b>（別AZ）。1本あたり最大1.25Gbps</td></tr><tr><td>ルーティング</td><td>動的（BGP）または静的</td></tr><tr><td>IKE</td><td>IKEv1/<b class=\"key\">IKEv2</b>、IPsec</td></tr><tr><td>VGW終端</td><td>VPC1つ専用。ECMP非対応</td></tr><tr><td>TGW終端</td><td>複数VPC、ECMP、アクセラレーションが可能</td></tr></table><ul><li>CGWは冗長のため<b class=\"key\">複数台・複数ISP</b>（ISP=回線事業者）で別VPNを作成</li><li>BGPならVPC CIDR追加時も自動追随（TGWはVPCアタッチメントからVPNのRTへ伝播有効化）</li><li>静的ルートは拠点サブネット追加のたびに更新が必要→<b class=\"key\">BGPへ変更</b>で運用削減</li></ul><ul><li><b class=\"key\">DPD</b>（Dead Peer Detection＝VPN対向の死活確認）：タイムアウト時のアクション＝clear（既定）/none/restart</li><li>断続切断でIKEセッションが落ちる→DPDタイムアウトアクションを<b class=\"key\">restart</b>に設定し再確立</li><li>スタートアクション：<b class=\"key\">start</b>ならAWS側から確立を開始、add ならオンプレ側からのトラフィックで確立</li><li>監視：CloudWatch <b class=\"key\">TunnelState</b>（1=UP、0=DOWN）。VPN単位では0.5が片トンネルUP</li><li>単一CGW・単一ISPのVPN断を検知→各VPNにTunnelState&lt;1のアラーム＋第2CGW/ISPのVPN</li></ul><p>通知漏れ防止には<b class=\"key\">アラーム→SNS</b>を必ず設定。</p><ul><li><b class=\"key\">TGW</b>の同一宛先に複数VPNトンネル→ECMPで負荷分散（合計最大約50Gbps）</li><li>要件：VPNアタッチメントで<b class=\"key\">ECMPサポート有効</b>、BGP（動的ルーティング）、AS_PATH長・プレフィックスが<b class=\"key\">同一</b></li><li>静的ルートのVPNは<b class=\"key\">ECMP不可</b></li><li>往復が別トンネルを通るとオンプレのステートフルFWでドロップ→CGW側のトンネル選択設計も揃える</li><li>VPN遅延短縮・帯域拡大：TGWでECMP＋DXなど<b class=\"key\">高帯域経路の追加</b></li></ul><p>VGW終端のVPNはECMP非対応（1接続の2トンネルはアクティブ/スタンバイ）。</p><ul><li><b class=\"key\">AWS Global Accelerator</b>（AWSのエッジ拠点経由で高速化するサービス）のエッジ経由で最寄りのエッジからAWSバックボーンに入る→インターネット経路より<b class=\"key\">低遅延・安定</b></li><li>対象は<b class=\"key\">TGW終端のVPNのみ</b>（VGW不可）</li><li>作成時にのみ有効化可。既存VPNは後から切替不可→<b class=\"key\">新規VPNを作成</b>して移行</li><li>大陸間（アジアDC→us-east-1等）や混雑回避に有効</li><li>複数アカウントのVPC：TGWを<b class=\"key\">RAMで共有</b>し、アクセラレーテッドVPN</li></ul><p><b class=\"trap\">ひっかけ</b>：VGWの既存VPNでアクセラレーションを後付け有効化は不可。</p><ul><li>事前共有鍵（PSK）の代わりに<b class=\"key\">ACM Private CA</b>（AWSのプライベート認証局サービス）発行の証明書でCGWを認証できる</li><li>証明書認証は<b class=\"key\">IKEv2</b>で利用</li><li>オンプレに<b class=\"key\">固定パブリックIPがない</b>場合の確立に有効（証明書でCGWを識別）</li><li>EC2をオンプレ拡張として使い通信を全てオンプレFW経由に：サーバーは<b class=\"key\">プライベートサブネット</b>、VPNでオンプレへデフォルトルートを向ける</li></ul><p>Private IP VPNは<b class=\"key\">DXのトランジットVIF</b>が前提（前ページ参照）。</p>"
+    },
+    {
+     "id": "c02-l05",
+     "title": "Transit Gateway",
+     "sections": [
+      "基本",
+      "ルートテーブル",
+      "分離設計",
+      "ピアリング",
+      "DX連携"
+     ],
+     "pages": [
+      {
+       "id": "c02-l05-p01",
+       "title": "Transit Gatewayの基本",
+       "cont": false,
+       "html": "<ul><li>リージョン内の<b class=\"key\">ハブ&スポーク</b>（中心のハブに各拠点を接続）型ルーター</li><li>アタッチメント種別：VPC／VPN／DXGW／ピアリング／Connect／マルチキャスト</li><li>アタッチメントごとにAZのサブネット（ENI）を指定。推奨は専用/28サブネット</li><li><b class=\"key\">RAM</b>で他アカウント/組織に共有</li><li>リージョン間は<b class=\"key\">ピアリング</b>、<b class=\"key\">MTUは8500</b></li><li>ASN（BGPで使うAS番号）を指定（既定64512）。ピアリング・VPN・DXGWで利用</li></ul><p>VPCピアリング比：<b class=\"key\">推移的ルーティング可・集中管理</b>、データ処理料金あり。</p>",
+       "oxIds": [
+        "c02-ox-017"
+       ]
+      },
+      {
+       "id": "c02-l05-p02",
+       "title": "TGWルートテーブル（関連付けと伝播）",
+       "cont": false,
+       "html": "<table><tr><th>操作</th><th>意味</th><th>数</th></tr><tr><td><b class=\"key\">関連付け（association）</b></td><td>アタッチメントからのトラフィックがどのRTを参照するか</td><td>1アタッチメント：<b class=\"key\">1つ</b></td></tr><tr><td>伝播（propagation）</td><td>アタッチメントのCIDRを<b class=\"key\">RTに自動登録</b></td><td>複数RTへ可</td></tr></table><ul><li>既定RTを使うと全員が通信可。分離するにはRTを分ける</li><li>VPCルート追加後もVPNを維持：VPCアタッチメントからVPNのRTへ伝播を有効化すれば自動追随</li><li><b class=\"key\">静的ルートは伝播より優先</b>。<b class=\"key\">blackhole</b>（該当通信を破棄する）ルートで遮断可</li><li>最も具体的なルート優先。同一CIDRなら静的→プレフィックスリスト参照→伝播（VPC＞DXGW＞Connect＞VPN＞ピアリングの順）。同一種別のBGP経路はAS_PATHが短い方→MED（BGPの経路優先度値）が低い方</li></ul>",
+       "oxIds": [
+        "c02-ox-018"
+       ]
+      },
+      {
+       "id": "c02-l05-p03",
+       "title": "TGWによる分離設計",
+       "cont": false,
+       "html": "<ul><li>パターン1：<b class=\"key\">共有サービスVPC</b>（共通機能を集約するVPC）型。本番/非本番は共有サービスとのみ通信し、相互は遮断</li><li>設定：本番・非本番アタッチメント用RT→<b class=\"key\">共有サービスのルートのみ伝播</b>、共有サービス用RT→<b class=\"key\">本番・非本番両方を伝播</b></li><li>BU（事業部門）分離：BUごとにRTを作り関連付け・伝播を制御。リージョン追加時も同パターンで拡張</li><li>開発/本番をオンプレと接続：単一TGWでRTを分け、<b class=\"key\">DXGW（トランジットVIF）</b>のアタッチメントを関連付け</li><li>TGW間はRT設計を各リージョンで揃える</li></ul><p>「VPC同士は分離、共有サービス/オンプレとのみ通信」＝VPCごとの専用RT＋共有用RT。</p>",
+       "oxIds": [
+        "c02-ox-019"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nrectangle \"Prod VPC\" as prod\nrectangle \"Dev VPC\" as dev\nrectangle \"Shared Services VPC\" as shared\nTransitGateway(tgw, \"Transit Gateway\", \"\")\nnote right of tgw\n  RT-Spoke: 伝播=Sharedのみ\n  RT-Shared: 伝播=Prod,Dev\nend note\nprod --> tgw\ndev --> tgw\nshared --> tgw\n@enduml"
+      },
+      {
+       "id": "c02-l05-p04",
+       "title": "TGWピアリング",
+       "cont": false,
+       "html": "<ul><li>リージョン間（同一リージョンも可）TGW同士を接続。AWSバックボーンで<b class=\"key\">暗号化</b></li><li><b class=\"key\">静的ルートのみ</b>（動的伝播なし）。両TGWのRTに対向CIDRを登録</li><li>クロスアカウント可：ピアリングアタッチメントを作成→相手が<b class=\"key\">承認</b></li><li>VPCルートテーブルにも<b class=\"key\">対向CIDR→TGW</b>を追加</li><li>リージョン間VPC接続で帯域最大・遅延最小・運用最小→<b class=\"key\">TGWピアリング</b></li><li>新リージョン追加：新TGWを作り既存TGWとピアリング、静的ルート相互登録</li></ul><p>2リージョンVPC＋オンプレ接続のコスト効率：各リージョンTGW＋ピアリング＋オンプレはVPN。</p>",
+       "oxIds": [
+        "c02-ox-020"
+       ]
+      },
+      {
+       "id": "c02-l05-p05",
+       "title": "TGW＋Direct Connectの標準パターン",
+       "cont": false,
+       "html": "<ul><li>標準：<b class=\"key\">TGWにVPC接続→DXGWとTGW関連付け→各DCからトランジットVIF</b>（運用最小）</li><li>複数リージョン：DXGWに各TGWを関連付け＋TGWピアリング→<b class=\"key\">1本のDXで全リージョン</b></li><li>DXGWへTGW関連付けは<b class=\"key\">1つのDXGWに最大6つのTGW</b></li><li>VPC・VIF上限を超える拡張→TGW集約</li><li>3リージョン30VPC＋集中FW：TGW＋<b class=\"key\">検査VPC</b>（FW等を置く検査用VPC）＋DX冗長で構成</li></ul><p>DXGWに別アカウントのTGWを追加：TGW側が<b class=\"key\">関連付け提案</b>。</p>",
+       "oxIds": [
+        "c02-ox-021"
+       ]
+      }
+     ],
+     "html": "<ul><li>リージョン内の<b class=\"key\">ハブ&スポーク</b>（中心のハブに各拠点を接続）型ルーター</li><li>アタッチメント種別：VPC／VPN／DXGW／ピアリング／Connect／マルチキャスト</li><li>アタッチメントごとに<b class=\"key\">AZのサブネット</b>（ENI）を指定。推奨は専用/28サブネット</li><li><b class=\"key\">RAM</b>で他アカウント/組織に共有</li><li>リージョン間は<b class=\"key\">ピアリング</b>、MTUは8500</li><li>ASN（BGPで使うAS番号）を指定（既定64512）。ピアリング・VPN・DXGWで利用</li></ul><p>VPCピアリング比：<b class=\"key\">推移的ルーティング可・集中管理</b>、データ処理料金あり。</p><table><tr><th>操作</th><th>意味</th><th>数</th></tr><tr><td><b class=\"key\">関連付け（association）</b></td><td>アタッチメントからのトラフィックがどのRTを参照するか</td><td>1アタッチメント：<b class=\"key\">1つ</b></td></tr><tr><td>伝播（propagation）</td><td>アタッチメントのCIDRを<b class=\"key\">RTに自動登録</b></td><td>複数RTへ可</td></tr></table><ul><li>既定RTを使うと全員が通信可。<b class=\"key\">分離</b>するにはRTを分ける</li><li>VPCルート追加後もVPNを維持：VPCアタッチメントからVPNのRTへ伝播を有効化すれば自動追随</li><li>静的ルートは伝播より優先。<b class=\"key\">blackhole</b>（該当通信を破棄する）ルートで遮断可</li><li>最長一致→静的→伝播（VPC＞DXGW＞VPN等）の順</li></ul><ul><li>パターン1：<b class=\"key\">共有サービスVPC</b>（共通機能を集約するVPC）型。本番/非本番は共有サービスとのみ通信し、相互は遮断</li><li>設定：本番・非本番アタッチメント用RT→<b class=\"key\">共有サービスのルートのみ伝播</b>、共有サービス用RT→<b class=\"key\">本番・非本番両方を伝播</b></li><li>BU（事業部門）分離：BUごとにRTを作り関連付け・伝播を制御。リージョン追加時も同パターンで拡張</li><li>開発/本番をオンプレと接続：単一TGWでRTを分け、<b class=\"key\">DXGW（トランジットVIF）</b>のアタッチメントを関連付け</li><li>TGW間はRT設計を各リージョンで揃える</li></ul><p>「VPC同士は分離、共有サービス/オンプレとのみ通信」＝VPCごとの専用RT＋共有用RT。</p><ul><li>リージョン間（同一リージョンも可）TGW同士を接続。AWSバックボーンで<b class=\"key\">暗号化</b></li><li><b class=\"key\">静的ルートのみ</b>（動的伝播なし）。両TGWのRTに対向CIDRを登録</li><li>クロスアカウント可：ピアリングアタッチメントを作成→相手が<b class=\"key\">承認</b></li><li>VPCルートテーブルにも<b class=\"key\">対向CIDR→TGW</b>を追加</li><li>リージョン間VPC接続で帯域最大・遅延最小・運用最小→<b class=\"key\">TGWピアリング</b></li><li>新リージョン追加：新TGWを作り既存TGWとピアリング、静的ルート相互登録</li></ul><p>2リージョンVPC＋オンプレ接続のコスト効率：各リージョンTGW＋ピアリング＋オンプレはVPN。</p><ul><li>標準：<b class=\"key\">TGWにVPC接続→DXGWとTGW関連付け→各DCからトランジットVIF</b>（運用最小）</li><li>複数リージョン：DXGWに各TGWを関連付け＋TGWピアリング→<b class=\"key\">1本のDXで全リージョン</b></li><li>DXGWへTGW関連付けは<b class=\"key\">1つのDXGWに最大3つのTGW</b></li><li>VPC・VIF上限を超える拡張→TGW集約</li><li>3リージョン30VPC＋集中FW：TGW＋<b class=\"key\">検査VPC</b>（FW等を置く検査用VPC）＋DX冗長で構成</li></ul><p>DXGWに別アカウントのTGWを追加：TGW側が<b class=\"key\">関連付け提案</b>。</p>"
+    },
+    {
+     "id": "c02-l06",
+     "title": "TGWの応用（検査・Connect・マルチキャスト）",
+     "sections": [
+      "検査",
+      "Connect",
+      "マルチキャスト"
+     ],
+     "pages": [
+      {
+       "id": "c02-l06-p01",
+       "title": "TGWによる集中検査",
+       "cont": false,
+       "html": "<ul><li>検査VPC（Network Firewall（AWSのマネージドFW）／GWLB＋サードパーティ）をTGWに接続し、スポークVPCのトラフィックを経由させる</li><li>スポークRT：<b class=\"key\">デフォルトルート→検査アタッチメント</b>。検査RT：全スポークへ伝播</li><li>検査VPCアタッチメントは<b class=\"key\">アプライアンスモード</b>有効（対称ルーティング）</li><li>検査VPC内：TGW用サブネット→FW/GWLBエンドポイント→（インターネットならNAT/IGW）</li><li>リージョン間：送信元リージョンの検査VPCで検査→<b class=\"key\">TGWピアリングは静的ルート必須</b>で検査経由を指定</li></ul><p>GWLB構成：検査VPCに<b class=\"key\">GWLB＋GWLBエンドポイント</b>、プロトコルはGENEVE（通信を包んで機器へ運ぶ方式）。</p>",
+       "oxIds": [
+        "c02-ox-022"
+       ]
+      },
+      {
+       "id": "c02-l06-p02",
+       "title": "Transit Gateway Connect（SD-WAN統合）",
+       "cont": false,
+       "html": "<ul><li>サードパーティSD-WAN（拠点間WANをソフトウェア制御する仕組み）仮想アプライアンスとTGWを<b class=\"key\">GREトンネル</b>（パケットを包んで運ぶ方式）で接続</li><li><b class=\"key\">トランスポート</b>はVPCまたはDXのアタッチメント</li><li><b class=\"key\">BGP</b>でルート交換。1GREトンネル最大5Gbps、Connectアタッチメントあたり最大4ピア＝<b class=\"key\">最大20Gbps</b></li><li>IPsec VPNのトンネル上限（1.25Gbps）超過→Connectで解決</li><li>アプライアンスの冗長・待機系：<b class=\"key\">BGPのルート優先度（AS_PATH等）</b>で制御</li><li>MPLS（通信事業者の閉域WAN）/VRF（ルーター内の仮想経路表）移行：ルーターのVRFごとにConnectピア/セグメントを対応</li></ul><p>SD-WAN＋VPN多数接続による帯域・ルート数・コスト課題→TGW Connectでネイティブ統合。</p>",
+       "oxIds": [
+        "c02-ox-023"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nrectangle \"VPC (SD-WAN Hub)\" {\n  EC2(sdwan, \"SD-WAN virtual appliance\", \"\")\n}\nTransitGateway(tgw, \"Transit Gateway\", \"\")\nrectangle \"Other VPCs\" as other\nsdwan --> tgw : \"Connect (GRE + BGP)\\nTransport=VPC attachment\"\ntgw --> other\n@enduml"
+      },
+      {
+       "id": "c02-l06-p03",
+       "title": "TGWマルチキャスト",
+       "cont": false,
+       "html": "<ul><li>TGWが<b class=\"key\">マルチキャストルーター</b>（マルチキャスト=1送信を複数受信者へ同時配信）として動作（VPC内ではなくTGW経由）</li><li>マルチキャストドメインを作成し、VPCアタッチメント/サブネットを<b class=\"key\">関連付け</b></li><li>グループメンバー登録：<b class=\"key\">静的</b> または <b class=\"key\">IGMPv2による動的登録</b>（IGMPv2=受信者がグループ参加を通知するプロトコル）</li><li>動的受信（複数VPC）→IGMPv2ドメイン。ホストはNitro（AWSの専用ハードウェア基盤）系インスタンス</li><li>マルチキャストはUDP、送信元/受信者をグループ設定</li></ul><p>5VPCに動的受信者→<b class=\"key\">IGMPをサポートするドメイン</b>を作成し各VPCサブネットを関連付け。</p>",
+       "oxIds": [
+        "c02-ox-024"
+       ]
+      }
+     ],
+     "html": "<ul><li>検査VPC（Network Firewall（AWSのマネージドFW）／GWLB＋サードパーティ）をTGWに接続し、スポークVPCのトラフィックを経由させる</li><li>スポークRT：<b class=\"key\">デフォルトルート→検査アタッチメント</b>。検査RT：全スポークへ伝播</li><li>検査VPCアタッチメントは<b class=\"key\">アプライアンスモード</b>有効（対称ルーティング）</li><li>検査VPC内：TGW用サブネット→FW/GWLBエンドポイント→（インターネットならNAT/IGW）</li><li>リージョン間：送信元リージョンの検査VPCで検査→<b class=\"key\">TGWピアリングは静的ルート必須</b>で検査経由を指定</li></ul><p>GWLB構成：検査VPCに<b class=\"key\">GWLB＋GWLBエンドポイント</b>、プロトコルはGENEVE（通信を包んで機器へ運ぶ方式）。</p><ul><li>サードパーティSD-WAN（拠点間WANをソフトウェア制御する仕組み）仮想アプライアンスとTGWを<b class=\"key\">GREトンネル</b>（パケットを包んで運ぶ方式）で接続</li><li><b class=\"key\">トランスポート</b>はVPCまたはDXのアタッチメント</li><li><b class=\"key\">BGP</b>でルート交換。1GREトンネル最大5Gbps、Connectアタッチメントあたり最大4ピア＝<b class=\"key\">最大20Gbps</b></li><li>IPsec VPNのトンネル上限（1.25Gbps）超過→Connectで解決</li><li>アプライアンスの冗長・待機系：<b class=\"key\">BGPのルート優先度（AS_PATH等）</b>で制御</li><li>MPLS（通信事業者の閉域WAN）/VRF（ルーター内の仮想経路表）移行：ルーターのVRFごとにConnectピア/セグメントを対応</li></ul><p>SD-WAN＋VPN多数接続による帯域・ルート数・コスト課題→TGW Connectでネイティブ統合。</p><ul><li>TGWが<b class=\"key\">マルチキャストルーター</b>（マルチキャスト=1送信を複数受信者へ同時配信）として動作（VPC内ではなくTGW経由）</li><li>マルチキャストドメインを作成し、VPCアタッチメント/サブネットを<b class=\"key\">関連付け</b></li><li>グループメンバー登録：<b class=\"key\">静的</b> または <b class=\"key\">IGMPv2による動的登録</b>（IGMPv2=受信者がグループ参加を通知するプロトコル）</li><li>動的受信（複数VPC）→IGMPv2ドメイン。ホストはNitro（AWSの専用ハードウェア基盤）系インスタンス</li><li>マルチキャストはUDP、送信元/受信者をグループ設定</li></ul><p>5VPCに動的受信者→<b class=\"key\">IGMPをサポートするドメイン</b>を作成し各VPCサブネットを関連付け。</p>"
+    },
+    {
+     "id": "c02-l07",
+     "title": "AWS Cloud WAN と Client VPN",
+     "sections": [
+      "Cloud WAN",
+      "Client VPN"
+     ],
+     "pages": [
+      {
+       "id": "c02-l07-p01",
+       "title": "AWS Cloud WANの概念",
+       "cont": false,
+       "html": "<p>AWS Cloud WAN=複数リージョン・拠点を1つのグローバルWANとして一元管理するサービス。</p><table><tr><th>要素</th><th>役割</th></tr><tr><td><b class=\"key\">コアネットワーク</b></td><td>グローバルWAN。<b class=\"key\">コアネットワークポリシー（JSON）</b>で定義</td></tr><tr><td><b class=\"key\">コアネットワークエッジ</b></td><td>リージョンごとのルーティング拠点</td></tr><tr><td>セグメント</td><td>ルーティング分離ドメイン（BU/環境）。既定で<b class=\"key\">セグメント間は隔離</b></td></tr><tr><td>アタッチメント</td><td>VPC/VPN/Connect/TGW RT など</td></tr></table><ul><li>BU単位でVPCを分離しマルチリージョン拡張→セグメントにVPCアタッチメントを紐付け</li><li>リージョン追加もポリシーで<b class=\"key\">エッジ追加</b></li></ul>",
+       "oxIds": [
+        "c02-ox-025"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nrectangle \"Core Network (Policy)\" {\n  rectangle \"Segment: prod\" as prod\n  rectangle \"Segment: dev\" as dev\n  rectangle \"Segment: inspection\" as insp\n}\nrectangle \"Edge us-east-1\" as e1\nrectangle \"Edge ap-northeast-1\" as e2\nEC2(v1, \"VPC (prod)\", \"\")\nEC2(v2, \"VPC (dev)\", \"\")\nv1 --> prod\nv2 --> dev\nprod -[hidden]- dev\ne1 -- e2 : \"AWS backbone\"\n@enduml"
+      },
+      {
+       "id": "c02-l07-p02",
+       "title": "Cloud WANポリシー設計",
+       "cont": false,
+       "html": "<ul><li><b class=\"key\">アタッチメントポリシー</b>：ルール番号順に評価。タグ（env=prod等）で自動的にセグメントへ関連付け</li><li>本番だけ<b class=\"key\">承認必須</b>（require-attachment-acceptance）→本番向けルールに指定し、他ルールは不要</li><li>セグメント同士の通信：<b class=\"key\">segment-actions の share</b>（ルート共有）、または相手CIDR向け<b class=\"key\">静的ルート</b>（アタッチメント指定）</li><li>isolate-attachments：同一セグメント内のアタッチメント同士を隔離</li><li>インターネット向けを検査：検査用セグメントと共有＋<b class=\"key\">静的デフォルトルート</b></li></ul><p>新BUのVPCは相互不可、インターネットは検査経由＝BUセグメントでisolate＋検査セグメントと共有。</p>",
+       "oxIds": [
+        "c02-ox-026"
+       ]
+      },
+      {
+       "id": "c02-l07-p03",
+       "title": "AWS Client VPN",
+       "cont": false,
+       "html": "<ul><li>リモートユーザー向けのマネージドVPN（OpenVPN=オープンソースのVPNプロトコル）</li><li>構成要素：<b class=\"key\">クライアントVPNエンドポイント</b>、ターゲットネットワーク関連付け（サブネット）、<b class=\"key\">認可ルール</b>、ルート</li><li>認証：<b class=\"key\">Active Directory／相互証明書／SAML</b>（AD=Windowsのディレクトリサービス、SAML=外部IdP連携の認証規格）</li><li><b class=\"key\">スプリットトンネル</b>有効：VPC/オンプレ宛のみVPN経由。それ以外は端末のインターネットを直接利用</li><li>追加の到達先：ルート追加＋認可ルール＋SG許可が必要</li><li><b class=\"key\">VPCピアリング</b>先へも、ルートと認可ルールを追加すれば到達可（別リージョンも）</li></ul><p>フルトンネルだと位置情報サービス等の結果が不正確→スプリットトンネルで解消。</p>",
+       "oxIds": [
+        "c02-ox-027"
+       ]
+      }
+     ],
+     "html": "<p>AWS Cloud WAN=複数リージョン・拠点を1つのグローバルWANとして一元管理するサービス。</p><table><tr><th>要素</th><th>役割</th></tr><tr><td><b class=\"key\">コアネットワーク</b></td><td>グローバルWAN。<b class=\"key\">コアネットワークポリシー（JSON）</b>で定義</td></tr><tr><td><b class=\"key\">コアネットワークエッジ</b></td><td>リージョンごとのルーティング拠点</td></tr><tr><td>セグメント</td><td>ルーティング分離ドメイン（BU/環境）。既定で<b class=\"key\">セグメント間は隔離</b></td></tr><tr><td>アタッチメント</td><td>VPC/VPN/Connect/TGW RT など</td></tr></table><ul><li>BU単位でVPCを分離しマルチリージョン拡張→セグメントにVPCアタッチメントを紐付け</li><li>リージョン追加もポリシーで<b class=\"key\">エッジ追加</b></li></ul><ul><li><b class=\"key\">アタッチメントポリシー</b>：ルール番号順に評価。タグ（env=prod等）で自動的にセグメントへ関連付け</li><li>本番だけ<b class=\"key\">承認必須</b>（require-attachment-acceptance）→本番向けルールに指定し、他ルールは不要</li><li>セグメント同士の通信：<b class=\"key\">segment-actions の share</b>（ルート共有）、または相手CIDR向け<b class=\"key\">静的ルート</b>（アタッチメント指定）</li><li>isolate-attachments：同一セグメント内のアタッチメント同士を隔離</li><li>インターネット向けを検査：検査用セグメントと共有＋<b class=\"key\">静的デフォルトルート</b></li></ul><p>新BUのVPCは相互不可、インターネットは検査経由＝BUセグメントでisolate＋検査セグメントと共有。</p><ul><li>リモートユーザー向けのマネージドVPN（OpenVPN=オープンソースのVPNプロトコル）</li><li>構成要素：<b class=\"key\">クライアントVPNエンドポイント</b>、ターゲットネットワーク関連付け（サブネット）、<b class=\"key\">認可ルール</b>、ルート</li><li>認証：<b class=\"key\">Active Directory／相互証明書／SAML</b>（AD=Windowsのディレクトリサービス、SAML=外部IdP連携の認証規格）</li><li><b class=\"key\">スプリットトンネル</b>有効：VPC/オンプレ宛のみVPN経由。それ以外は端末のインターネットを直接利用</li><li>追加の到達先：ルート追加＋認可ルール＋SG許可が必要</li><li><b class=\"key\">VPCピアリング</b>先へも、ルートと認可ルールを追加すれば到達可（別リージョンも）</li></ul><p>フルトンネルだと位置情報サービス等の結果が不正確→スプリットトンネルで解消。</p>"
+    }
+   ],
+   "ox": [
+    {
+     "id": "c02-ox-001",
+     "text": "Direct Connectの1Gbps接続ではシングルモードファイバーと802.1Q VLANが必要である。",
+     "answer": true,
+     "explain": "1000BASE-LXの<b class=\"key\">シングルモードファイバー</b>、802.1Q、MD5付きBGPが必要。",
+     "sec": "接続形態とルーター要件",
+     "lesson": "c02-l01"
+    },
+    {
+     "id": "c02-ox-002",
+     "text": "トランジットVIFは、DXゲートウェイ経由でTransit Gatewayに接続するために使う。",
+     "answer": true,
+     "explain": "トランジットVIF→<b class=\"key\">DXゲートウェイ→TGW</b>の構成で多数VPCに到達できる。",
+     "sec": "仮想インターフェイス（VIF）の種類",
+     "lesson": "c02-l01"
+    },
+    {
+     "id": "c02-ox-003",
+     "text": "LAGは異なるDXロケーションの接続をまとめて束ねられる。",
+     "answer": false,
+     "explain": "LAGは<b class=\"key\">同一ロケーション・同一速度</b>の接続のみ。ロケーション冗長は別接続で構成する。",
+     "sec": "DXの冗長性設計",
+     "lesson": "c02-l01"
+    },
+    {
+     "id": "c02-ox-004",
+     "text": "DXGWにTGWを関連付ける場合、Allowed prefixesでオンプレへ広報するルートを制御する。",
+     "answer": true,
+     "explain": "TGW関連付けの<b class=\"key\">Allowed prefixes</b>に指定したCIDRがオンプレへ広報される。",
+     "sec": "Direct Connectゲートウェイ（DXGW）",
+     "lesson": "c02-l01"
+    },
+    {
+     "id": "c02-ox-005",
+     "text": "同一DXGWに/16と/24を別VIFがアドバタイズした場合、/24宛のトラフィックは/24をアドバタイズしたVIFへ向かう。",
+     "answer": true,
+     "explain": "<b class=\"key\">最長一致</b>はAS_PATHやLPより優先される。",
+     "sec": "BGP経路選択（AWS→オンプレ方向）",
+     "lesson": "c02-l02"
+    },
+    {
+     "id": "c02-ox-006",
+     "text": "DXのBGPフェイルオーバーが遅い場合、オンプレルーターでBFDを有効化する。",
+     "answer": true,
+     "explain": "AWS側は対応済み。ルーターで<b class=\"key\">BFD</b>を有効にすれば秒単位で障害検知できる。",
+     "sec": "BFDによる高速フェイルオーバー",
+     "lesson": "c02-l02"
+    },
+    {
+     "id": "c02-ox-007",
+     "text": "DXのBGP経路数が上限を超えた場合、オンプレルーターでルート集約をして広報数を減らす。",
+     "answer": true,
+     "explain": "上限（100経路）超過でセッションが落ちるため、<b class=\"key\">集約</b>で広告数を減らす。",
+     "sec": "BGP広報数の上限と経路集約",
+     "lesson": "c02-l02"
+    },
+    {
+     "id": "c02-ox-008",
+     "text": "TGWピアリングでは、動的ルート伝播によりピア先のルートが自動で学習される。",
+     "answer": false,
+     "explain": "TGWピアリングは<b class=\"key\">静的ルートのみ</b>。両TGWのRTに対向CIDRの静的ルートを追加する。",
+     "sec": "マルチリージョンでの経路設計",
+     "lesson": "c02-l02"
+    },
+    {
+     "id": "c02-ox-009",
+     "text": "MACsecはホスト接続でも利用できる。",
+     "answer": false,
+     "explain": "MACsecは<b class=\"key\">専用接続のMACsec対応ポート</b>のみ。",
+     "sec": "MACsec（レイヤー2暗号化）",
+     "lesson": "c02-l03"
+    },
+    {
+     "id": "c02-ox-010",
+     "text": "Private IP VPNは、トランジットVIF上でTGWを終端として構成する。",
+     "answer": true,
+     "explain": "パブリックIPを使わず、<b class=\"key\">トランジットVIF＋TGW</b>でIPsecを張る。",
+     "sec": "VPN over DX（IPsec暗号化）",
+     "lesson": "c02-l03"
+    },
+    {
+     "id": "c02-ox-011",
+     "text": "SiteLinkを有効にすると、DX拠点間の通信もAWSリージョンを経由する。",
+     "answer": false,
+     "explain": "SiteLinkは<b class=\"key\">リージョンを経由せず</b>AWSバックボーンで拠点間を直接接続する。",
+     "sec": "Direct Connect SiteLink",
+     "lesson": "c02-l03"
+    },
+    {
+     "id": "c02-ox-012",
+     "text": "Site-to-Site VPNの1トンネルの最大帯域はおよそ1.25Gbpsである。",
+     "answer": true,
+     "explain": "1トンネル<b class=\"key\">1.25Gbps</b>上限。帯域拡大はTGWの<b class=\"key\">ECMP</b>で複数トンネルを束ねる。",
+     "sec": "Site-to-Site VPNの基本",
+     "lesson": "c02-l04"
+    },
+    {
+     "id": "c02-ox-013",
+     "text": "TunnelStateが1未満になるアラームを設定すると、片方のトンネル断も検知できる。",
+     "answer": true,
+     "explain": "TunnelStateはUP=1。片側ダウンで<b class=\"key\">1未満</b>になるためアラーム化できる。",
+     "sec": "DPD・再確立・監視",
+     "lesson": "c02-l04"
+    },
+    {
+     "id": "c02-ox-014",
+     "text": "TGWのECMPは静的ルーティングのVPNでも利用できる。",
+     "answer": false,
+     "explain": "ECMPは<b class=\"key\">BGP動的ルーティング</b>が前提。静的ルートでは利用できない。",
+     "sec": "ECMPと帯域拡大",
+     "lesson": "c02-l04"
+    },
+    {
+     "id": "c02-ox-015",
+     "text": "既存のVGW終端VPNに、後からアクセラレーションを有効化できる。",
+     "answer": false,
+     "explain": "アクセラレーションは<b class=\"key\">TGW終端の新規VPN</b>作成時のみ設定できる。",
+     "sec": "アクセラレーテッドSite-to-Site VPN",
+     "lesson": "c02-l04"
+    },
+    {
+     "id": "c02-ox-016",
+     "text": "証明書ベースのVPN認証には、ACM Private CAで発行した証明書とIKEv2を使う。",
+     "answer": true,
+     "explain": "証明書認証は<b class=\"key\">IKEv2</b>で、ACM Private CAの証明書を使う。",
+     "sec": "証明書認証とプライベートVPN",
+     "lesson": "c02-l04"
+    },
+    {
+     "id": "c02-ox-017",
+     "text": "TGWは複数アカウントにRAMで共有できる。",
+     "answer": true,
+     "explain": "<b class=\"key\">AWS RAM</b>でTGWを共有し、他アカウントのVPCをアタッチできる。",
+     "sec": "Transit Gatewayの基本",
+     "lesson": "c02-l05"
+    },
+    {
+     "id": "c02-ox-018",
+     "text": "TGWの1つのアタッチメントは、複数のTGWルートテーブルに関連付けできる。",
+     "answer": false,
+     "explain": "関連付けは<b class=\"key\">1アタッチメント＝1RT</b>。伝播は複数RTへ可能。",
+     "sec": "TGWルートテーブル（関連付けと伝播）",
+     "lesson": "c02-l05"
+    },
+    {
+     "id": "c02-ox-019",
+     "text": "TGWで本番と非本番を分離するには、各アタッチメントのRTに相手側のルートを伝播しない。",
+     "answer": true,
+     "explain": "<b class=\"key\">伝播するルートを制限</b>して到達性を制御する。",
+     "sec": "TGWによる分離設計",
+     "lesson": "c02-l05"
+    },
+    {
+     "id": "c02-ox-020",
+     "text": "別リージョンのVPC間通信にTGWピアリングを使う場合、VPCのルートテーブルにも対向CIDR宛てルートが必要である。",
+     "answer": true,
+     "explain": "TGWのRTだけでなく、<b class=\"key\">VPC側RT</b>にも対向CIDR→TGWを追加する。",
+     "sec": "TGWピアリング",
+     "lesson": "c02-l05"
+    },
+    {
+     "id": "c02-ox-021",
+     "text": "1本のDXで複数リージョンのVPCに到達するには、トランジットVIFをDXGWに作成し、各リージョンのTGWを関連付ける。",
+     "answer": true,
+     "explain": "<b class=\"key\">DXGW＋トランジットVIF</b>で各リージョンのTGWに到達できる。",
+     "sec": "TGW＋Direct Connectの標準パターン",
+     "lesson": "c02-l05"
+    },
+    {
+     "id": "c02-ox-022",
+     "text": "リージョン間トラフィックを検査VPC経由にするには、TGWピアリングの静的ルートで検査アタッチメントを経由するよう設計する。",
+     "answer": true,
+     "explain": "ピアリングは<b class=\"key\">静的ルート</b>のみ。検査経由となるよう各TGWのRTを設定する。",
+     "sec": "TGWによる集中検査",
+     "lesson": "c02-l06"
+    },
+    {
+     "id": "c02-ox-023",
+     "text": "SD-WANアプライアンスから5Gbps以上を得るには、IPsec VPNよりTGW ConnectのGREが適する。",
+     "answer": true,
+     "explain": "VPNは1トンネル1.25Gbps。<b class=\"key\">Connect（GRE）</b>は1トンネル5Gbpsまで。",
+     "sec": "Transit Gateway Connect（SD-WAN統合）",
+     "lesson": "c02-l06"
+    },
+    {
+     "id": "c02-ox-024",
+     "text": "TGWマルチキャストでは、IGMPv2により受信者が動的にグループ参加できる。",
+     "answer": true,
+     "explain": "<b class=\"key\">IGMPv2</b>で動的にメンバー登録できる（静的も可）。",
+     "sec": "TGWマルチキャスト",
+     "lesson": "c02-l06"
+    },
+    {
+     "id": "c02-ox-025",
+     "text": "Cloud WANのセグメント間は、既定では相互通信できない。",
+     "answer": true,
+     "explain": "セグメントは<b class=\"key\">既定で隔離</b>。通信させるにはポリシーで共有/静的ルートを設定する。",
+     "sec": "AWS Cloud WANの概念",
+     "lesson": "c02-l07"
+    },
+    {
+     "id": "c02-ox-026",
+     "text": "isolate-attachmentsを有効にすると、同一セグメント内のVPC同士も通信できなくなる。",
+     "answer": true,
+     "explain": "<b class=\"key\">isolate-attachments</b>で同一セグメント内も隔離される。",
+     "sec": "Cloud WANポリシー設計",
+     "lesson": "c02-l07"
+    },
+    {
+     "id": "c02-ox-027",
+     "text": "Client VPNでスプリットトンネルを有効にすると、VPN宛以外の通信は端末側から直接インターネットに出る。",
+     "answer": true,
+     "explain": "<b class=\"key\">スプリットトンネル</b>では指定ルートのみVPN経由となる。",
+     "sec": "AWS Client VPN",
+     "lesson": "c02-l07"
+    }
+   ],
+   "mc": [
+    {
+     "id": "c02-ct-001",
+     "chapter": "DX",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "DX接続のBGPフェイルオーバーに約90秒かかる。最も効果的な改善策は。",
+     "choices": [
+      "オンプレルーターでBFDを有効化する",
+      "BGPキープアライブを無制限に延長する",
+      "VPNを並列に追加する",
+      "プライベートVIFをパブリックVIFへ変更する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "BGPのHold timeが90秒のため検知が遅い。AWS側はBFD対応済みで、ルーターでBFDを有効化すれば秒単位で検知できる。",
+     "pages": "BFDによる高速フェイルオーバー"
+    },
+    {
+     "id": "c02-ct-002",
+     "chapter": "DX",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "1本のDXで、us-east-1のTGW接続VPC群とeu-west-1のTGW接続VPC群に到達させたい。",
+     "choices": [
+      "DXGWにトランジットVIFを作成し、両リージョンのTGWを関連付ける",
+      "リージョンごとにDXを追加する",
+      "VPCごとにプライベートVIFを作る",
+      "パブリックVIF上でVPNを張る"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "DXGWはグローバルで、複数リージョンのTGWを関連付けられる。トランジットVIFで各TGWに到達できる。",
+     "pages": "Direct Connectゲートウェイ（DXGW）"
+    },
+    {
+     "id": "c02-ct-003",
+     "chapter": "DX",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "同一DXGWに対し、VIF1が10.0.0.0/16、VIF2が10.0.1.0/24をアドバタイズしている。10.0.1.10宛の通信はどちらを使うか。",
+     "choices": [
+      "VIF2（最長一致）",
+      "VIF1（AS_PATHが短いため）",
+      "両VIFでECMP",
+      "ローカルプリファレンスが高い方"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "BGPは最長プレフィックス一致が最優先。/24を広報するVIF2が選ばれる。",
+     "pages": "BGP経路選択（AWS→オンプレ方向）"
+    },
+    {
+     "id": "c02-ct-004",
+     "chapter": "DX",
+     "lead": "次の記述のうち正しいものを2つ選びなさい。",
+     "body": "Direct ConnectのMACsecについて。",
+     "choices": [
+      "MACsec対応ポートの専用接続で利用できる",
+      "ホスト接続でも利用できる",
+      "CKN/CAKを接続に関連付け、ルーターにも同じキーを設定する",
+      "AWS側のみ設定すればよい",
+      "暗号化により帯域が半減する"
+     ],
+     "answer": [
+      1,
+      3
+     ],
+     "multi": 2,
+     "explain": "MACsecは専用接続のMACsec対応ポート。CKN/CAKをAWS側とルーター側の双方に設定する。帯域への影響は小さい。",
+     "pages": "MACsec（レイヤー2暗号化）"
+    },
+    {
+     "id": "c02-ct-005",
+     "chapter": "DX",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "インターネットを使わず、DX経由でS3へ財務データを送る。転送時の暗号化が必須。",
+     "choices": [
+      "トランジットVIF上のPrivate IP VPNでTGWへ接続し、VPCのS3インターフェイスエンドポイントへ送る",
+      "プライベートVIFとS3ゲートウェイEPのみ",
+      "パブリックVIFのみ",
+      "インターネットVPN"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "ゲートウェイEPはVPC外から使えない。IPsecで暗号化しTGW経由でインターフェイスEPへ到達させる。",
+     "pages": "VPN over DX（IPsec暗号化）"
+    },
+    {
+     "id": "c02-ct-006",
+     "chapter": "DX",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "米国と欧州の拠点DCを、既存DXGWに関連付けたVIFで直接接続したい。運用負荷を最小にする方法は。",
+     "choices": [
+      "既存VIFでSiteLinkを有効化する",
+      "拠点間にVPNを張る",
+      "TGWピアリングを設定する",
+      "新規専用線を調達する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "SiteLinkはDX拠点間をAWSバックボーン経由で直接接続し、既存のプライベート/トランジットVIFで有効化できる。",
+     "pages": "Direct Connect SiteLink"
+    },
+    {
+     "id": "c02-ct-007",
+     "chapter": "VPN",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "TGWに接続したVPNが1.25Gbpsの上限に達した。VPN構成のまま帯域を増やしたい。",
+     "choices": [
+      "BGPの複数VPN接続を作成しTGWのECMPで束ねる",
+      "静的ルートのVPNを追加する",
+      "VGW終端のVPNに変更する",
+      "MTUを大きくする"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "TGWはBGP動的ルートのVPNトンネルをECMPで束ねられる。静的ルートとVGWはECMP不可。",
+     "pages": "ECMPと帯域拡大"
+    },
+    {
+     "id": "c02-ct-008",
+     "chapter": "VPN",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "アジアのDCからus-east-1へ、低遅延かつ暗号化で最短期間に接続したい。",
+     "choices": [
+      "TGW終端のアクセラレーテッドSite-to-Site VPNを新規作成する",
+      "既存VGW VPNでアクセラレーションを有効化する",
+      "DXを新設する",
+      "VPCピアリングを使う"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "アクセラレーションはTGW終端の新規VPNで利用でき、Global Acceleratorのバックボーンで遅延を改善する。DX新設は期間が長い。",
+     "pages": "アクセラレーテッドSite-to-Site VPN"
+    },
+    {
+     "id": "c02-ct-009",
+     "chapter": "TGW",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "本番VPCと非本番VPCは共有サービスVPCとだけ通信させ、本番⇔非本番は遮断したい。",
+     "choices": [
+      "本番/非本番用RTには共有サービスのルートのみ伝播し、共有サービス用RTには両方を伝播する",
+      "全アタッチメントを既定RTに関連付ける",
+      "VPCピアリングを使う",
+      "全VPCで同じRTを共有する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "RTを分けて伝播を制御する。既定RTのままでは相互通信が可能になる。",
+     "pages": "TGWによる分離設計"
+    },
+    {
+     "id": "c02-ct-010",
+     "chapter": "Cloud WAN",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "Cloud WANで別セグメント上のVPC同士を通信させたい。",
+     "choices": [
+      "ポリシーで各セグメントに相手CIDR向けの静的ルートをアタッチメント指定で追加する",
+      "VPCピアリングを作成する",
+      "何もしなくても通信できる",
+      "セグメントを削除する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "セグメント間は既定で隔離されるため、ポリシーでの共有や静的ルート追加が必要。",
+     "pages": "Cloud WANポリシー設計"
+    }
+   ]
+  },
+  {
+   "no": 3,
+   "title": "Route 53・DNS・ハイブリッドDNS（Resolver）",
+   "headingCount": 5,
+   "basePages": 17,
+   "lessons": [
+    {
+     "id": "c03-l01",
+     "title": "Route 53 の基本とルーティングポリシー",
+     "sections": [
+      "ホストゾーン",
+      "レコード",
+      "ルーティングポリシー"
+     ],
+     "pages": [
+      {
+       "id": "c03-l01-p01",
+       "title": "ホストゾーンとレコードの基本",
+       "cont": false,
+       "html": "<h5>用語</h5><ul><li>Route 53=AWSのDNSサービス</li><li>DNS=ドメイン名とIPアドレスを対応づける仕組み</li><li>ホストゾーン=あるドメインのDNSレコードをまとめた入れ物</li><li>NS/SOA=ゾーンの権威サーバー／管理情報を示すレコード</li><li>TTL=DNS応答をキャッシュしてよい秒数</li><li>ゾーンエイペックス=example.com自体（サブドメインなしの最上位名）</li><li>CloudFront=AWSのコンテンツ配信（CDN）サービス</li><li>レジストラ=ドメインの登録事業者</li></ul><table><tr><th>項目</th><th>要点</th></tr><tr><td>パブリックホストゾーン</td><td>インターネット向け。NS/SOAが自動作成され、4つのNSを割り当て</td></tr><tr><td>プライベートホストゾーン（PHZ）</td><td>関連付けたVPC内のみ解決</td></tr><tr><td><b class=\"key\">Aliasレコード</b></td><td>AWSリソース（ALB/NLB/CloudFront/S3静的サイト等）を指す。<b class=\"key\">ゾーンエイペックスにも可</b>、クエリ無料、TTLなし、<b class=\"key\">ヘルス評価</b>可</td></tr><tr><td>CNAME</td><td><b class=\"key\">ゾーンエイペックスには不可</b>。クエリ課金</td></tr></table><ul><li>ドメイン登録（レジストラ）とホストゾーン（DNS）は<b class=\"key\">別機能</b></li><li>TTLが短いほど変更反映が速いが、クエリ数が増える</li></ul>",
+       "oxIds": [
+        "c03-ox-001",
+        "c03-ox-002"
+       ]
+      },
+      {
+       "id": "c03-l01-p02",
+       "title": "ルーティングポリシー一覧",
+       "cont": false,
+       "html": "<table><tr><th>ポリシー</th><th>用途</th></tr><tr><td>シンプル</td><td>1つの値（複数値はランダム返却）</td></tr><tr><td><b class=\"key\">加重</b></td><td>比率で分散（カナリア=一部ユーザーで先行検証、段階移行）</td></tr><tr><td>レイテンシー</td><td>ユーザーに<b class=\"key\">最もレイテンシーが低いリージョン</b>のレコードを返す</td></tr><tr><td>フェイルオーバー</td><td>Active/Passive。<b class=\"key\">ヘルスチェック必須</b></td></tr><tr><td>位置情報</td><td>ユーザーの所在国/地域で出し分け（コンテンツ制限・言語）。既定レコードを用意</td></tr><tr><td>ジオプロキシミティ</td><td><b class=\"key\">地理的近接＋バイアス</b>（バイアス=近接範囲の拡大/縮小の調整値）で配分</td></tr><tr><td>IPベース</td><td>クライアントのCIDRで応答を分ける</td></tr><tr><td>複数値回答</td><td><b class=\"key\">最大8つ</b>の正常なレコードを返す</td></tr></table><p><b class=\"trap\">ひっかけ</b>：位置情報＝「どこにいるか」、レイテンシー＝「どこが速いか」。地理的に近い≠最速とは限らない。</p>",
+       "oxIds": [
+        "c03-ox-003"
+       ]
+      },
+      {
+       "id": "c03-l01-p03",
+       "title": "レイテンシールーティングと複数リージョン",
+       "cont": false,
+       "html": "<ul><li>各リージョンのALB/NLBに<b class=\"key\">Aliasレコード（レイテンシー）</b>を作成し、リージョンを指定</li><li><b class=\"key\">ターゲットの正常性を評価（Evaluate Target Health）</b>を有効化→異常リージョンを除外し<b class=\"key\">次に近いリージョン</b>へ</li><li>ゲームサーバー/IoTなど世界各地のクライアント→最寄りエンドポイントへ誘導し短縮</li><li>リージョン追加時は同名・別リージョンのレコードを追加するだけ</li></ul><p>ヘルスチェックを付けないと障害リージョンにも応答し続ける。</p>",
+       "oxIds": [
+        "c03-ox-004"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nUsers(u1, \"Users (Asia)\", \"\")\nUsers(u2, \"Users (EU)\", \"\")\nRoute53(r53, \"Route 53\\nLatency + Evaluate Target Health\", \"\")\nrectangle \"ap-northeast-1\" {\n  ElasticLoadBalancingApplicationLoadBalancer(alb1, \"ALB\", \"\")\n}\nrectangle \"eu-west-1\" {\n  ElasticLoadBalancingApplicationLoadBalancer(alb2, \"ALB\", \"\")\n}\nu1 --> r53\nu2 --> r53\nr53 --> alb1\nr53 --> alb2\n@enduml"
+      }
+     ],
+     "html": "<h5>用語</h5><ul><li>Route 53=AWSのDNSサービス</li><li>DNS=ドメイン名とIPアドレスを対応づける仕組み</li><li>ホストゾーン=あるドメインのDNSレコードをまとめた入れ物</li><li>NS/SOA=ゾーンの権威サーバー／管理情報を示すレコード</li><li>TTL=DNS応答をキャッシュしてよい秒数</li><li>ゾーンエイペックス=example.com自体（サブドメインなしの最上位名）</li><li>CloudFront=AWSのコンテンツ配信（CDN）サービス</li><li>レジストラ=ドメインの登録事業者</li></ul><table><tr><th>項目</th><th>要点</th></tr><tr><td><b class=\"key\">パブリックホストゾーン</b></td><td>インターネット向け。NS/SOAが自動作成され、4つのNSを割り当て</td></tr><tr><td>プライベートホストゾーン（PHZ）</td><td>関連付けたVPC内のみ解決</td></tr><tr><td><b class=\"key\">Aliasレコード</b></td><td>AWSリソース（ALB/NLB/CloudFront/S3静的サイト等）を指す。<b class=\"key\">ゾーンエイペックスにも可</b>、クエリ無料、TTLなし、<b class=\"key\">ヘルス評価</b>可</td></tr><tr><td>CNAME</td><td>ゾーンエイペックスには不可。クエリ課金</td></tr></table><ul><li>ドメイン登録（レジストラ）とホストゾーン（DNS）は<b class=\"key\">別機能</b></li><li>TTLが短いほど変更反映が速いが、クエリ数が増える</li></ul><table><tr><th>ポリシー</th><th>用途</th></tr><tr><td>シンプル</td><td>1つの値（複数値はランダム返却）</td></tr><tr><td><b class=\"key\">加重</b></td><td>比率で分散（カナリア=一部ユーザーで先行検証、段階移行）</td></tr><tr><td>レイテンシー</td><td>ユーザーに<b class=\"key\">最もレイテンシーが低いリージョン</b>のレコードを返す</td></tr><tr><td>フェイルオーバー</td><td>Active/Passive。<b class=\"key\">ヘルスチェック必須</b></td></tr><tr><td>位置情報</td><td>ユーザーの所在国/地域で出し分け（コンテンツ制限・言語）。既定レコードを用意</td></tr><tr><td>ジオプロキシミティ</td><td><b class=\"key\">地理的近接＋バイアス</b>（バイアス=近接範囲の拡大/縮小の調整値）で配分</td></tr><tr><td>IPベース</td><td>クライアントのCIDRで応答を分ける</td></tr><tr><td>複数値回答</td><td>最大8つの<b class=\"key\">正常な</b>レコードを返す</td></tr></table><p><b class=\"trap\">ひっかけ</b>：位置情報＝「どこにいるか」、レイテンシー＝「どこが速いか」。地理的に近い≠最速とは限らない。</p><ul><li>各リージョンのALB/NLBに<b class=\"key\">Aliasレコード（レイテンシー）</b>を作成し、リージョンを指定</li><li><b class=\"key\">ターゲットの正常性を評価（Evaluate Target Health）</b>を有効化→異常リージョンを除外し<b class=\"key\">次に近いリージョン</b>へ</li><li>ゲームサーバー/IoTなど世界各地のクライアント→最寄りエンドポイントへ誘導し短縮</li><li>リージョン追加時は同名・別リージョンのレコードを追加するだけ</li></ul><p>ヘルスチェックを付けないと障害リージョンにも応答し続ける。</p>"
+    },
+    {
+     "id": "c03-l02",
+     "title": "ヘルスチェックとフェイルオーバー",
+     "sections": [
+      "ヘルスチェック",
+      "フェイルオーバー",
+      "CloudFront組合せ"
+     ],
+     "pages": [
+      {
+       "id": "c03-l02-p01",
+       "title": "Route 53ヘルスチェック",
+       "cont": false,
+       "html": "<table><tr><th>種類</th><th>内容</th></tr><tr><td>エンドポイント監視</td><td>HTTP/HTTPS/TCPで<b class=\"key\">外部のヘルスチェッカー</b>が監視。<b class=\"key\">間隔30秒（高速10秒）</b>、失敗閾値1〜10</td></tr><tr><td>計算済み</td><td>複数のヘルスチェックをAND/OR/Nで集約</td></tr><tr><td><b class=\"key\">CloudWatchアラーム</b></td><td>メトリクス状態を連動。プライベート/VPC内リソースの監視に使う</td></tr></table><ul><li>ヘルスチェッカーは<b class=\"key\">VPC内のプライベートIPに到達不可</b>→CloudWatchアラーム方式</li><li>文字列一致（応答本文の先頭5120バイト）も可</li><li>失敗検知時間≒<b class=\"key\">間隔×失敗閾値</b>。高速(10秒)×3=約30秒</li></ul>",
+       "oxIds": [
+        "c03-ox-005"
+       ]
+      },
+      {
+       "id": "c03-l02-p02",
+       "title": "フェイルオーバー構成",
+       "cont": false,
+       "html": "<ul><li>プライマリ/セカンダリの<b class=\"key\">フェイルオーバーレコード</b>。プライマリにヘルスチェックを関連付け</li><li>Aliasなら<b class=\"key\">Evaluate Target Health</b>で個別ヘルスチェック不要</li><li>切替え時間：検知時間（間隔×閾値）＋TTL。1分以内→<b class=\"key\">高速ヘルスチェック＋短TTL</b></li><li>セカンダリに<b class=\"key\">S3静的サイト</b>や別リージョンを指定可</li><li>パブリックでの設定。PHZでも可（CloudWatchアラーム連動）</li></ul><p>オンプレのDNSとのハイブリッドでもフェイルオーバー先を<b class=\"key\">Resolver</b>（VPCとオンプレ間のDNS転送機能）経由で到達可能にしておく。</p>",
+       "oxIds": [
+        "c03-ox-006"
+       ]
+      },
+      {
+       "id": "c03-l02-p03",
+       "title": "CloudFrontとRoute 53の組合せ",
+       "cont": false,
+       "html": "<ul><li>CloudFrontディストリビューションへ<b class=\"key\">Aliasレコード</b></li><li>欧州拡大で低遅延：<b class=\"key\">CloudFront＋オリジンはリージョンごと</b>（オリジン=配信元サーバー）</li><li>位置情報ルーティングでオリジンDNS名を出し分け（地域別コンテンツ）</li><li>GET/POST対応・動的コンテンツもCloudFrontで高速化（<b class=\"key\">許可メソッド設定</b>）</li><li>オリジンフェイルオーバー：Route 53のヘルスチェック＋フェイルオーバー、またはCloudFront<b class=\"key\">オリジングループ</b></li></ul><p>数分でなく<b class=\"key\">1分以内</b>の切替えが必要なら、高速ヘルスチェック＋短TTLを選ぶ。</p>",
+       "oxIds": [
+        "c03-ox-007"
+       ]
+      }
+     ],
+     "html": "<table><tr><th>種類</th><th>内容</th></tr><tr><td>エンドポイント監視</td><td>HTTP/HTTPS/TCPで<b class=\"key\">外部のヘルスチェッカー</b>が監視。間隔30秒（高速10秒）、失敗閾値1〜10</td></tr><tr><td><b class=\"key\">計算済み</b></td><td>複数のヘルスチェックをAND/OR/Nで集約</td></tr><tr><td><b class=\"key\">CloudWatchアラーム</b></td><td>メトリクス状態を連動。プライベート/VPC内リソースの監視に使う</td></tr></table><ul><li>ヘルスチェッカーは<b class=\"key\">VPC内のプライベートIPに到達不可</b>→CloudWatchアラーム方式</li><li>文字列一致（応答本文の先頭5120バイト）も可</li><li>失敗検知時間≒<b class=\"key\">間隔×失敗閾値</b>。高速(10秒)×3=約30秒</li></ul><ul><li>プライマリ/セカンダリの<b class=\"key\">フェイルオーバーレコード</b>。プライマリにヘルスチェックを関連付け</li><li>Aliasなら<b class=\"key\">Evaluate Target Health</b>で個別ヘルスチェック不要</li><li>切替え時間：検知時間（間隔×閾値）＋TTL。1分以内→<b class=\"key\">高速ヘルスチェック＋短TTL</b></li><li>セカンダリに<b class=\"key\">S3静的サイト</b>や別リージョンを指定可</li><li>パブリックでの設定。PHZでも可（CloudWatchアラーム連動）</li></ul><p>オンプレのDNSとのハイブリッドでもフェイルオーバー先を<b class=\"key\">Resolver</b>（VPCとオンプレ間のDNS転送機能）経由で到達可能にしておく。</p><ul><li>CloudFrontディストリビューションへ<b class=\"key\">Aliasレコード</b></li><li>欧州拡大で低遅延：<b class=\"key\">CloudFront＋オリジンはリージョンごと</b>（オリジン=配信元サーバー）</li><li>位置情報ルーティングでオリジンDNS名を出し分け（地域別コンテンツ）</li><li>GET/POST対応・動的コンテンツもCloudFrontで高速化（<b class=\"key\">許可メソッド設定</b>）</li><li>オリジンフェイルオーバー：Route 53のヘルスチェック＋フェイルオーバー、またはCloudFront<b class=\"key\">オリジングループ</b></li></ul><p>数分でなく<b class=\"key\">1分以内</b>の切替えが必要なら、高速ヘルスチェック＋短TTLを選ぶ。</p>"
+    },
+    {
+     "id": "c03-l03",
+     "title": "プライベートホストゾーンとドメイン管理",
+     "sections": [
+      "PHZ",
+      "マルチアカウント",
+      "委任",
+      "ドメイン移管"
+     ],
+     "pages": [
+      {
+       "id": "c03-l03-p01",
+       "title": "PHZとスプリットホライズンDNS",
+       "cont": false,
+       "html": "<ul><li>PHZは<b class=\"key\">VPCに関連付け</b>て解決。VPCのenableDnsSupportと<b class=\"key\">enableDnsHostnames</b>をtrueにする</li><li><b class=\"key\">スプリットホライズン</b>：同名のパブリックゾーンとPHZを用意→VPC内はプライベートIP、外部はパブリックIP</li><li>VPCに関連付けたPHZのレコードが、同名パブリックゾーンより<b class=\"key\">優先</b></li><li>PHZのレコードにALBへのAliasも可</li><li>PHZは<b class=\"key\">ヘルスチェックを直接使えない</b>（CloudWatchアラーム経由）</li></ul><p><b class=\"trap\">ひっかけ</b>：DNS属性が無効だとPHZは解決されない。</p>",
+       "oxIds": [
+        "c03-ox-008"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nUsers(ext, \"Internet user\", \"\")\nrectangle \"VPC (PHZ associated)\" {\n  EC2(app, \"Internal EC2\", \"\")\n}\nRoute53(pub, \"Public hosted zone\\napp.example.com -> Public IP\", \"\")\nRoute53(priv, \"Private hosted zone\\napp.example.com -> Private IP\", \"\")\next --> pub\napp --> priv\n@enduml"
+      },
+      {
+       "id": "c03-l03-p02",
+       "title": "マルチVPC・マルチアカウントのPHZ",
+       "cont": false,
+       "html": "<ul><li>1つのPHZを<b class=\"key\">複数VPC・複数リージョン</b>に関連付け可（共通サフィックス aws.example.com を全リソースに適用）</li><li>他アカウントのVPCに関連付け：PHZ所有アカウントで<b class=\"key\">関連付け承認（authorization）</b>作成→VPC所有アカウントで<b class=\"key\">関連付け実行</b>（CLI/API）</li><li>アカウントごとに自律管理：各アカウントが<b class=\"key\">サブドメイン用PHZ</b>を持ち、中央のVPC/Resolverで統合</li><li>多数VPC/アカウント共有→Route 53 Profiles（DNS設定を複数VPCへまとめて適用する機能）でPHZ・Resolverルールをまとめて共有</li></ul><p>オンプレから example.internal を解決：共有アカウントの<b class=\"key\">Resolverインバウンド</b>＋PHZのVPC関連付け＋権限委任。</p>",
+       "oxIds": [
+        "c03-ox-009"
+       ]
+      },
+      {
+       "id": "c03-l03-p03",
+       "title": "サブドメイン委任",
+       "cont": false,
+       "html": "<ul><li>例：本番アカウントのexample.com配下の<b class=\"key\">stg.example.com</b>をステージングアカウントで自由に管理</li><li>手順：①ステージングに<b class=\"key\">サブドメイン用ホストゾーン</b>作成→②本番のゾーンに、そのゾーンの<b class=\"key\">NSレコード</b>（4つ）を追加</li><li>委任後のレコード管理は<b class=\"key\">ステージング側で完結</b></li><li>別アカウントでサブドメイン運用：新HZにレコード作成＋親側に<b class=\"key\">委任用NS</b></li></ul><p>親側にNSがないと解決できない。ゾーンエイペックスのNSのみ登録しても委任にならない。</p>",
+       "oxIds": [
+        "c03-ox-010"
+       ]
+      },
+      {
+       "id": "c03-l03-p04",
+       "title": "DNS/ドメインのRoute 53移行",
+       "cont": false,
+       "html": "<ul><li>DNSプロバイダーとレジストラをダウンタイムなしで移行する順序</li><li>①Route 53に<b class=\"key\">ホストゾーン作成＆既存レコードをコピー</b></li><li>②（TTL短縮後）レジストラの<b class=\"key\">ネームサーバーをRoute 53へ変更</b></li><li>③伝播完了後、<b class=\"key\">ドメイン登録を移管</b>（ロック解除・認証コード）</li></ul><p>先にレコードを移さずNSを切り替えると解決失敗が発生する。</p>",
+       "oxIds": [
+        "c03-ox-011"
+       ]
+      }
+     ],
+     "html": "<ul><li>PHZは<b class=\"key\">VPCに関連付け</b>て解決。VPCのenableDnsSupportと<b class=\"key\">enableDnsHostnames</b>をtrueにする</li><li><b class=\"key\">スプリットホライズン</b>：同名のパブリックゾーンとPHZを用意→VPC内はプライベートIP、外部はパブリックIP</li><li>VPCに関連付けたPHZのレコードが、同名パブリックゾーンより<b class=\"key\">優先</b></li><li>PHZのレコードにALBへのAliasも可</li><li>PHZは<b class=\"key\">ヘルスチェックを直接使えない</b>（CloudWatchアラーム経由）</li></ul><p><b class=\"trap\">ひっかけ</b>：DNS属性が無効だとPHZは解決されない。</p><ul><li>1つのPHZを<b class=\"key\">複数VPC・複数リージョン</b>に関連付け可（共通サフィックス aws.example.com を全リソースに適用）</li><li>他アカウントのVPCに関連付け：PHZ所有アカウントで<b class=\"key\">関連付け承認（authorization）</b>作成→VPC所有アカウントで<b class=\"key\">関連付け実行</b>（CLI/API）</li><li>アカウントごとに自律管理：各アカウントが<b class=\"key\">サブドメイン用PHZ</b>を持ち、中央のVPC/Resolverで統合</li><li>多数VPC/アカウント共有→Route 53 Profiles（DNS設定を複数VPCへまとめて適用する機能）でPHZ・Resolverルールをまとめて共有</li></ul><p>オンプレから example.internal を解決：共有アカウントの<b class=\"key\">Resolverインバウンド</b>＋PHZのVPC関連付け＋権限委任。</p><ul><li>例：本番アカウントのexample.com配下の<b class=\"key\">stg.example.com</b>をステージングアカウントで自由に管理</li><li>手順：①ステージングに<b class=\"key\">サブドメイン用ホストゾーン</b>作成→②本番のゾーンに、そのゾーンの<b class=\"key\">NSレコード</b>（4つ）を追加</li><li>委任後のレコード管理は<b class=\"key\">ステージング側で完結</b></li><li>別アカウントでサブドメイン運用：新HZにレコード作成＋親側に<b class=\"key\">委任用NS</b></li></ul><p>親側にNSがないと解決できない。ゾーンエイペックスのNSのみ登録しても委任にならない。</p><ul><li>DNSプロバイダーとレジストラをダウンタイムなしで移行する順序</li><li>①Route 53に<b class=\"key\">ホストゾーン作成＆既存レコードをコピー</b></li><li>②（TTL短縮後）レジストラの<b class=\"key\">ネームサーバーをRoute 53へ変更</b></li><li>③伝播完了後、<b class=\"key\">ドメイン登録を移管</b>（ロック解除・認証コード）</li></ul><p>先にレコードを移さずNSを切り替えると解決失敗が発生する。</p>"
+    },
+    {
+     "id": "c03-l04",
+     "title": "Route 53 Resolver とハイブリッドDNS",
+     "sections": [
+      "VPCリゾルバー",
+      "エンドポイント",
+      "転送ルール",
+      "設計パターン"
+     ],
+     "pages": [
+      {
+       "id": "c03-l04-p01",
+       "title": "VPCリゾルバーとDHCPオプションセット",
+       "cont": false,
+       "html": "<ul><li>VPCには標準で<b class=\"key\">Route 53 Resolver（AmazonProvidedDNS）</b>：<b class=\"key\">VPC CIDRのベース+2</b>（と169.254.169.253）</li><li>EC2のDNSは通常デフォルトのVPCリゾルバーを参照。EC2上に自前DNSを置くとピークで限界→置換</li><li><b class=\"key\">DHCPオプションセット</b>：VPC内のドメイン名・DNSサーバーを指定（既定は AmazonProvidedDNS）</li><li>オンプレDNSへ直接向けるより、<b class=\"key\">Resolverのアウトバウンド</b>で条件付き転送（特定ドメインのみ別DNSへ転送）が推奨</li><li>リゾルバーはPHZ・VPCエンドポイントDNS・パブリックDNSを自動で解決</li></ul><p>1ENIあたり約<b class=\"key\">1,024パケット/秒</b>（EC2の1ENIあたりVPC+2宛）の上限あり。引上げ不可（Resolver・IMDS（EC2メタデータ）・NTP（時刻同期）・Windowsライセンスなどリンクローカル宛の合算）。</p>",
+       "oxIds": [
+        "c03-ox-012"
+       ]
+      },
+      {
+       "id": "c03-l04-p02",
+       "title": "インバウンド/アウトバウンドエンドポイント",
+       "cont": false,
+       "html": "<table><tr><th>種類</th><th>方向</th><th>用途</th></tr><tr><td><b class=\"key\">インバウンド</b></td><td>オンプレ→VPC</td><td>オンプレDNSがAWS側（PHZ等）を引く。エンドポイントのIPへ転送</td></tr><tr><td><b class=\"key\">アウトバウンド</b></td><td>VPC→オンプレ</td><td>VPCがオンプレ名を引く。転送ルールで転送先指定</td></tr></table><ul><li>ENIを<b class=\"key\">2つ以上のAZ</b>に配置。SGで<b class=\"key\">UDP/TCP 53</b>を許可</li><li>接続経路はVPN/DXが前提</li><li>移行期間が短い→VPN＋アウトバウンドのみで最小構成</li><li>オンプレDNSを置換→<b class=\"key\">インバウンド＋アウトバウンド</b>両方</li></ul>",
+       "oxIds": [
+        "c03-ox-013"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/all.puml>\n!include <awslib/Compute/all.puml>\n!include <awslib/General/all.puml>\nhide stereotype\nrectangle \"On-premises\" {\n  Traditionalserver(dns, \"On-prem DNS\\nexample.internal\", \"\")\n  Traditionalserver(cli, \"Office clients\", \"\")\n}\nrectangle \"AWS VPC\" {\n  Route53(inb, \"Resolver Inbound EP\", \"\")\n  Route53(outb, \"Resolver Outbound EP\\n+ Forwarding Rule\", \"\")\n  Route53(phz, \"Private Hosted Zone\\naws.example.com\", \"\")\n  EC2(ec2, \"EC2\", \"\")\n}\ncli --> dns\ndns --> inb : \"条件付き転送 aws.example.com\\n(VPN / DX)\"\ninb --> phz\nec2 --> outb\noutb --> dns : \"example.internal\"\n@enduml"
+      },
+      {
+       "id": "c03-l04-p03",
+       "title": "Resolver転送ルール",
+       "cont": false,
+       "html": "<ul><li>ルール種別：<b class=\"key\">転送（FORWARD）</b>、システム（SYSTEM＝転送しない）、再帰</li><li>ドメイン名ごとにターゲットIP（オンプレDNS）を指定。複数ターゲット可</li><li><b class=\"key\">最も具体的なドメイン</b>に一致するルールが優先。特定ドメイン以外はデフォルト解決</li><li>ルールは<b class=\"key\">VPCに関連付け</b>て有効化</li><li><b class=\"key\">AWS RAM</b>で他アカウント/組織へ<b class=\"key\">共有</b>→関連付けを各VPCで実施</li></ul><p>PHZとオンプレDNSの両方を解決させたいVPC→アウトバウンド＋転送ルールを共有サービスVPCに置き、各VPCに関連付け。</p>",
+       "oxIds": [
+        "c03-ox-014"
+       ]
+      },
+      {
+       "id": "c03-l04-p04",
+       "title": "ハイブリッドDNSの設計パターン",
+       "cont": false,
+       "html": "<ul><li><b class=\"key\">集中型</b>：共有サービスVPCにインバウンド/アウトバウンドEP＋PHZ。各VPC/アカウントにルール共有・PHZ関連付け</li><li>段階的移行：各VPCにPHZ、出力VPCにEPと転送ルール</li><li>アカウントごとにサブドメイン管理：中央PHZ＋Resolverのイン/アウトバウンド＋転送ルールで集約し、各アカウントとの<b class=\"key\">ネットワーク到達性</b>を確保</li><li>AWS Managed Microsoft AD（AWS管理のActive Directory）：ADのDNSへ<b class=\"key\">条件付き転送</b>、またはResolverルール</li><li>EFS（共有ファイルシステム）マウント名：組織全VPCにルールを共有し<b class=\"key\">オンプレ名＋AWS名</b>を解決</li></ul><p>到達性（VPN/DX/TGW/ピアリング）が無いとDNS転送は失敗する。</p>",
+       "oxIds": [
+        "c03-ox-015"
+       ]
+      },
+      {
+       "id": "c03-l04-p05",
+       "title": "VPCエンドポイントのプライベートDNS",
+       "cont": false,
+       "html": "<ul><li>インターフェイスEPの<b class=\"key\">プライベートDNS有効化</b>→標準名（例 sqs.region.amazonaws.com）がVPC内でEPのプライベートIPに解決</li><li>必要条件：VPCの<b class=\"key\">enableDnsSupport/enableDnsHostnames</b></li><li><b class=\"key\">オンプレ</b>はVPC内リゾルバーを使えない→EP固有DNS名（vpce-…）を使う、または<b class=\"key\">インバウンドEP＋条件付き転送</b>で標準名を解決</li><li>Secrets Manager（機密情報の管理サービス）等のPrivateLinkとオンプレ名解決を併用：Resolverルールをオンプレ転送用に併設</li></ul><p><b class=\"trap\">ひっかけ</b>：オンプレから標準名を引くと<b class=\"key\">パブリックIP</b>が返る。</p>",
+       "oxIds": [
+        "c03-ox-016"
+       ]
+      }
+     ],
+     "html": "<ul><li>VPCには標準で<b class=\"key\">Route 53 Resolver（AmazonProvidedDNS）</b>：VPC CIDRのベース+2（と169.254.169.253）</li><li>EC2のDNSは通常<b class=\"key\">デフォルトのVPCリゾルバー</b>を参照。EC2上に自前DNSを置くとピークで限界→置換</li><li><b class=\"key\">DHCPオプションセット</b>：VPC内のドメイン名・DNSサーバーを指定（既定は AmazonProvidedDNS）</li><li>オンプレDNSへ直接向けるより、<b class=\"key\">Resolverのアウトバウンド</b>で条件付き転送（特定ドメインのみ別DNSへ転送）が推奨</li><li>リゾルバーはPHZ・VPCエンドポイントDNS・パブリックDNSを自動で解決</li></ul><p>1ENIあたり約<b class=\"key\">1,024クエリ/秒</b>の上限あり。</p><table><tr><th>種類</th><th>方向</th><th>用途</th></tr><tr><td><b class=\"key\">インバウンド</b></td><td>オンプレ→VPC</td><td>オンプレDNSがAWS側（PHZ等）を引く。エンドポイントのIPへ転送</td></tr><tr><td><b class=\"key\">アウトバウンド</b></td><td>VPC→オンプレ</td><td>VPCがオンプレ名を引く。転送ルールで転送先指定</td></tr></table><ul><li>ENIを<b class=\"key\">2つ以上のAZ</b>に配置。SGで<b class=\"key\">UDP/TCP 53</b>を許可</li><li>接続経路はVPN/DXが前提</li><li>移行期間が短い→VPN＋アウトバウンドのみで最小構成</li><li>オンプレDNSを置換→<b class=\"key\">インバウンド＋アウトバウンド</b>両方</li></ul><ul><li>ルール種別：<b class=\"key\">転送（FORWARD）</b>、システム（SYSTEM＝転送しない）、再帰</li><li>ドメイン名ごとにターゲットIP（オンプレDNS）を指定。複数ターゲット可</li><li><b class=\"key\">最も具体的なドメイン</b>に一致するルールが優先。特定ドメイン以外はデフォルト解決</li><li>ルールは<b class=\"key\">VPCに関連付け</b>て有効化</li><li><b class=\"key\">AWS RAM</b>で他アカウント/組織へ<b class=\"key\">共有</b>→関連付けを各VPCで実施</li></ul><p>PHZとオンプレDNSの両方を解決させたいVPC→アウトバウンド＋転送ルールを共有サービスVPCに置き、各VPCに関連付け。</p><ul><li><b class=\"key\">集中型</b>：共有サービスVPCにインバウンド/アウトバウンドEP＋PHZ。各VPC/アカウントにルール共有・PHZ関連付け</li><li>段階的移行：各VPCにPHZ、出力VPCにEPと転送ルール</li><li>アカウントごとにサブドメイン管理：中央PHZ＋Resolverのイン/アウトバウンド＋転送ルールで集約し、各アカウントとの<b class=\"key\">ネットワーク到達性</b>を確保</li><li>AWS Managed Microsoft AD（AWS管理のActive Directory）：ADのDNSへ<b class=\"key\">条件付き転送</b>、またはResolverルール</li><li>EFS（共有ファイルシステム）マウント名：組織全VPCにルールを共有し<b class=\"key\">オンプレ名＋AWS名</b>を解決</li></ul><p>到達性（VPN/DX/TGW/ピアリング）が無いとDNS転送は失敗する。</p><ul><li>インターフェイスEPの<b class=\"key\">プライベートDNS有効化</b>→標準名（例 sqs.region.amazonaws.com）がVPC内でEPのプライベートIPに解決</li><li>必要条件：VPCの<b class=\"key\">enableDnsSupport/enableDnsHostnames</b></li><li><b class=\"key\">オンプレ</b>はVPC内リゾルバーを使えない→EP固有DNS名（vpce-…）を使う、または<b class=\"key\">インバウンドEP＋条件付き転送</b>で標準名を解決</li><li>Secrets Manager（機密情報の管理サービス）等のPrivateLinkとオンプレ名解決を併用：Resolverルールをオンプレ転送用に併設</li></ul><p><b class=\"trap\">ひっかけ</b>：オンプレから標準名を引くと<b class=\"key\">パブリックIP</b>が返る。</p>"
+    },
+    {
+     "id": "c03-l05",
+     "title": "DNSSECとDNS保護",
+     "sections": [
+      "DNSSEC",
+      "運用"
+     ],
+     "pages": [
+      {
+       "id": "c03-l05-p01",
+       "title": "Route 53 DNSSEC署名",
+       "cont": false,
+       "html": "<h5>用語</h5><ul><li>DNSSEC=DNS応答に署名を付け改ざんを検知する仕組み</li><li>KSK=ZSKの鍵を保証する署名鍵</li><li>ZSK=ゾーンのレコードへ署名する鍵</li><li>KMS=暗号鍵の管理サービス</li><li>DSレコード=親ゾーンに置く、子ゾーンのKSKを示すレコード</li></ul><ul><li>パブリックホストゾーンの<b class=\"key\">署名</b>（応答の改ざん検知）。PHZは非対応</li><li><b class=\"key\">KSK</b>：お客様管理のKMS非対称キー（us-east-1、ECC_NIST_P256）から作成</li><li><b class=\"key\">ZSK</b>：Route 53が管理し<b class=\"key\">自動ローテーション</b></li><li>KSKローテーションはお客様の責任</li><li>有効化後、<b class=\"key\">親ゾーンにDSレコード</b>を登録して信頼チェーン完成（Route 53登録ドメインはコンソールで追加）</li></ul><p>ZSK＝AWS管理、KSK＝顧客管理。責任分界が頻出。</p>",
+       "oxIds": [
+        "c03-ox-017"
+       ]
+      },
+      {
+       "id": "c03-l05-p02",
+       "title": "DNSSEC運用と証明書",
+       "cont": false,
+       "html": "<ul><li>導入手順：KMSキー作成→KSK作成→署名有効化→<b class=\"key\">親へDS登録</b></li><li>監視：CloudWatch（us-east-1）のDNSSECInternalFailure、<b class=\"key\">DNSSECKeySigningKeysNeedingAction</b>メトリクスにアラーム</li><li>DS登録前に署名を有効にしすぎるとバリデーション失敗→TTL短縮・DS登録順序に注意</li><li>DNSSECは<b class=\"key\">DNSの応答</b>の真正性。Webサーバーの身元はパブリックCA（認証局）署名のX.509証明書（ACM=証明書の発行・管理サービス等）で別途担保</li><li>DNS保護：<b class=\"key\">Resolver DNS Firewall</b>（ドメイン許可/拒否）、Resolverクエリログ</li></ul><p>DNSSEC＋TLS（通信暗号化プロトコル）証明書は<b class=\"key\">補完関係</b>で代替ではない。</p>",
+       "oxIds": [
+        "c03-ox-018"
+       ]
+      }
+     ],
+     "html": "<h5>用語</h5><ul><li>DNSSEC=DNS応答に署名を付け改ざんを検知する仕組み</li><li>KSK=ZSKの鍵を保証する署名鍵</li><li>ZSK=ゾーンのレコードへ署名する鍵</li><li>KMS=暗号鍵の管理サービス</li><li>DSレコード=親ゾーンに置く、子ゾーンのKSKを示すレコード</li></ul><ul><li>パブリックホストゾーンの<b class=\"key\">署名</b>（応答の改ざん検知）。PHZは非対応</li><li><b class=\"key\">KSK</b>：お客様管理のKMS非対称キー（us-east-1、ECC_NIST_P256）から作成</li><li><b class=\"key\">ZSK</b>：Route 53が管理し<b class=\"key\">自動ローテーション</b></li><li>KSKローテーションはお客様の責任</li><li>有効化後、<b class=\"key\">親ゾーンにDSレコード</b>を登録して信頼チェーン完成（Route 53登録ドメインはコンソールで追加）</li></ul><p>ZSK＝AWS管理、KSK＝顧客管理。責任分界が頻出。</p><ul><li>導入手順：KMSキー作成→KSK作成→署名有効化→<b class=\"key\">親へDS登録</b></li><li>監視：CloudWatch（us-east-1）のDNSSECInternalFailure、<b class=\"key\">DNSSECKeySigningKeysNeedingAction</b>メトリクスにアラーム</li><li>DS登録前に署名を有効にしすぎるとバリデーション失敗→TTL短縮・DS登録順序に注意</li><li>DNSSECは<b class=\"key\">DNSの応答</b>の真正性。Webサーバーの身元はパブリックCA（認証局）署名のX.509証明書（ACM=証明書の発行・管理サービス等）で別途担保</li><li>DNS保護：<b class=\"key\">Resolver DNS Firewall</b>（ドメイン許可/拒否）、Resolverクエリログ</li></ul><p>DNSSEC＋TLS（通信暗号化プロトコル）証明書は<b class=\"key\">補完関係</b>で代替ではない。</p>"
+    }
+   ],
+   "ox": [
+    {
+     "id": "c03-ox-001",
+     "text": "Aliasレコードは、ゾーンエイペックス（example.com）にも作成できる。",
+     "answer": true,
+     "explain": "AliasはCNAMEと異なり<b class=\"key\">エイペックスにも設定</b>でき、クエリも無料。",
+     "sec": "ホストゾーンとレコードの基本",
+     "lesson": "c03-l01"
+    },
+    {
+     "id": "c03-ox-002",
+     "text": "CNAMEレコードはゾーンエイペックスに作成できる。",
+     "answer": false,
+     "explain": "CNAMEはエイペックスに<b class=\"key\">作成できない</b>。ALB等を指す場合はAliasを使う。",
+     "sec": "ホストゾーンとレコードの基本",
+     "lesson": "c03-l01"
+    },
+    {
+     "id": "c03-ox-003",
+     "text": "レイテンシールーティングは、ユーザーの所在国に基づいて応答を決める。",
+     "answer": false,
+     "explain": "<b class=\"key\">位置情報</b>ルーティングが所在地ベース。レイテンシーは測定された遅延が最小のリージョンを返す。",
+     "sec": "ルーティングポリシー一覧",
+     "lesson": "c03-l01"
+    },
+    {
+     "id": "c03-ox-004",
+     "text": "レイテンシールーティングでターゲットの正常性評価を有効にすると、異常なリージョンは応答から除外される。",
+     "answer": true,
+     "explain": "<b class=\"key\">Evaluate Target Health</b>により、異常ターゲットを除外して次善リージョンへ誘導する。",
+     "sec": "レイテンシールーティングと複数リージョン",
+     "lesson": "c03-l01"
+    },
+    {
+     "id": "c03-ox-005",
+     "text": "パブリックなヘルスチェックでVPC内のプライベートEC2を直接監視できる。",
+     "answer": false,
+     "explain": "外部チェッカーはプライベートIPに到達できない。<b class=\"key\">CloudWatchアラーム</b>と連動させる。",
+     "sec": "Route 53ヘルスチェック",
+     "lesson": "c03-l02"
+    },
+    {
+     "id": "c03-ox-006",
+     "text": "フェイルオーバールーティングでは、プライマリにヘルスチェックを関連付ける必要がある。",
+     "answer": true,
+     "explain": "ヘルスチェックまたは<b class=\"key\">Evaluate Target Health</b>が異常検知の条件になる。",
+     "sec": "フェイルオーバー構成",
+     "lesson": "c03-l02"
+    },
+    {
+     "id": "c03-ox-007",
+     "text": "CloudFrontへのレコードは、CNAMEではなくAliasで作成するのが推奨である。",
+     "answer": true,
+     "explain": "エイペックス対応・クエリ無料の<b class=\"key\">Aliasレコード</b>を使う。",
+     "sec": "CloudFrontとRoute 53の組合せ",
+     "lesson": "c03-l02"
+    },
+    {
+     "id": "c03-ox-008",
+     "text": "PHZを利用するには、VPCのenableDnsSupportとenableDnsHostnamesを有効にする。",
+     "answer": true,
+     "explain": "両方の<b class=\"key\">DNS属性を有効</b>にしないとPHZが機能しない。",
+     "sec": "PHZとスプリットホライズンDNS",
+     "lesson": "c03-l03"
+    },
+    {
+     "id": "c03-ox-009",
+     "text": "他アカウントのVPCをPHZに関連付けるには、PHZ所有側で関連付け承認を作成する必要がある。",
+     "answer": true,
+     "explain": "所有側で<b class=\"key\">関連付け承認</b>を作成し、VPC側アカウントが関連付けを実行する。",
+     "sec": "マルチVPC・マルチアカウントのPHZ",
+     "lesson": "c03-l03"
+    },
+    {
+     "id": "c03-ox-010",
+     "text": "サブドメインを別アカウントで管理するには、親ゾーンにサブドメインゾーンのNSレコードを追加する。",
+     "answer": true,
+     "explain": "親ゾーンに<b class=\"key\">NSレコード</b>を追加して委任する。",
+     "sec": "サブドメイン委任",
+     "lesson": "c03-l03"
+    },
+    {
+     "id": "c03-ox-011",
+     "text": "Route 53へ移行する際は、ネームサーバー変更を先に行い、後からレコードをコピーする。",
+     "answer": false,
+     "explain": "<b class=\"key\">先にレコードをコピー</b>してからネームサーバーを切替える。",
+     "sec": "DNS/ドメインのRoute 53移行",
+     "lesson": "c03-l03"
+    },
+    {
+     "id": "c03-ox-012",
+     "text": "VPC内EC2のDNS参照先は、通常AmazonProvidedDNSのままにしてResolverルールで転送先を制御する。",
+     "answer": true,
+     "explain": "DNSを置換せず<b class=\"key\">デフォルトVPCリゾルバー</b>＋転送ルールで制御する。",
+     "sec": "VPCリゾルバーとDHCPオプションセット",
+     "lesson": "c03-l04"
+    },
+    {
+     "id": "c03-ox-013",
+     "text": "オンプレからVPC内のプライベートドメインを解決するには、アウトバウンドエンドポイントを作成する。",
+     "answer": false,
+     "explain": "オンプレ→VPCは<b class=\"key\">インバウンド</b>エンドポイント。アウトバウンドはVPC→オンプレ。",
+     "sec": "インバウンド/アウトバウンドエンドポイント",
+     "lesson": "c03-l04"
+    },
+    {
+     "id": "c03-ox-014",
+     "text": "Resolverの転送ルールは、RAMで組織内の他アカウントと共有できる。",
+     "answer": true,
+     "explain": "<b class=\"key\">AWS RAM</b>で共有し、各アカウントのVPCに関連付ける。",
+     "sec": "Resolver転送ルール",
+     "lesson": "c03-l04"
+    },
+    {
+     "id": "c03-ox-015",
+     "text": "ハイブリッドDNSでは、DNS転送に加えて、エンドポイントとオンプレDNS間のネットワーク到達性が必要である。",
+     "answer": true,
+     "explain": "Resolverは<b class=\"key\">VPN/DX/TGW等の到達性</b>が前提。",
+     "sec": "ハイブリッドDNSの設計パターン",
+     "lesson": "c03-l04"
+    },
+    {
+     "id": "c03-ox-016",
+     "text": "オンプレから標準のサービス名（sqs.region.amazonaws.com）を引くと、プライベートDNSによりEPのIPが返る。",
+     "answer": false,
+     "explain": "プライベートDNSは<b class=\"key\">VPC内のみ</b>有効。オンプレはEP固有名またはインバウンドEP経由で解決する。",
+     "sec": "VPCエンドポイントのプライベートDNS",
+     "lesson": "c03-l04"
+    },
+    {
+     "id": "c03-ox-017",
+     "text": "Route 53のDNSSECでは、ZSKのローテーションは顧客が行う。",
+     "answer": false,
+     "explain": "ZSKは<b class=\"key\">Route 53が自動ローテーション</b>。KSKのローテーションが顧客責任。",
+     "sec": "Route 53 DNSSEC署名",
+     "lesson": "c03-l05"
+    },
+    {
+     "id": "c03-ox-018",
+     "text": "DNSSECを有効にすれば、Webサーバーのサーバー証明書は不要になる。",
+     "answer": false,
+     "explain": "DNSSECはDNS応答の改ざん防止のみ。サーバー認証・暗号化には<b class=\"key\">TLS証明書</b>が必要。",
+     "sec": "DNSSEC運用と証明書",
+     "lesson": "c03-l05"
+    }
+   ],
+   "mc": [
+    {
+     "id": "c03-ct-001",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "オンプレのアプリがプライベートドメインでVPC内アプリへアクセスする（VPN経由、非公開）。",
+     "choices": [
+      "PHZを作成し、Resolverインバウンドエンドポイントへ向けてオンプレDNSで条件付き転送する",
+      "パブリックホストゾーンにプライベートIPを登録する",
+      "アウトバウンドエンドポイントを作成する",
+      "EC2にDNSサーバーを構築する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "オンプレ→VPCの名前解決はインバウンドEP＋条件付き転送。パブリックゾーンへの登録は情報漏えいリスク。",
+     "pages": "インバウンド/アウトバウンドエンドポイント"
+    },
+    {
+     "id": "c03-ct-002",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "VPC内EC2からオンプレのexample.internalを解決したい。VPNは構築済みで、運用は最小にしたい。",
+     "choices": [
+      "Resolverアウトバウンドエンドポイントと転送ルールを作成し、VPCに関連付ける",
+      "インバウンドエンドポイントを作成する",
+      "DHCPオプションセットでオンプレDNSを全て指定する",
+      "hostsファイルに記載する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "VPC→オンプレはアウトバウンドEPと転送ルール。複数VPCにはRAM共有。",
+     "pages": "Resolver転送ルール"
+    },
+    {
+     "id": "c03-ct-003",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "組織内の多数のアカウントのVPCから、オンプレDNSの名前を解決させたい。",
+     "choices": [
+      "中央VPCにアウトバウンドEPを作成し、転送ルールをRAMで共有して各VPCに関連付ける",
+      "各VPCにアウトバウンドEPを個別作成する",
+      "ルールをメールで配布する",
+      "全VPCにVPCピアリングを作る"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "EPを集約し、ルールを共有。各VPCでの関連付けのみで済み運用が最小。",
+     "pages": "Resolver転送ルール"
+    },
+    {
+     "id": "c03-ct-004",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "同一ホスト名を、VPC内ではプライベートIP、インターネットではパブリックIPで返したい。",
+     "choices": [
+      "同名のPHZをVPCに関連付け、DNS属性を有効化してスプリットホライズンにする",
+      "パブリックゾーンのみで運用する",
+      "加重ルーティングを使う",
+      "CNAMEで切り替える"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "同名のPHZとパブリックゾーンを使うスプリットホライズン。VPCのDNS属性を有効に。",
+     "pages": "PHZとスプリットホライズンDNS"
+    },
+    {
+     "id": "c03-ct-005",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "本番アカウントのexample.com配下のstg.example.comを、ステージングアカウントで自由に管理させたい。",
+     "choices": [
+      "ステージングにstg.example.comのホストゾーンを作成し、本番ゾーンにそのNSレコードを追加する",
+      "本番にレコードを全て作る",
+      "ドメインを別名で登録し直す",
+      "ステージングのPHZを作る"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "NS委任でサブドメインを別アカウントで管理できる。",
+     "pages": "サブドメイン委任"
+    },
+    {
+     "id": "c03-ct-006",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "2リージョンのALBへ、レイテンシー最小で振り分け、障害時は次に近いリージョンにしたい。",
+     "choices": [
+      "各ALBへレイテンシールーティングのAliasを作り、ターゲットの正常性評価を有効にする",
+      "加重ルーティングで50:50にする",
+      "位置情報ルーティングにする",
+      "単一ALBにする"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "レイテンシー＋Evaluate Target Healthで自動的に次善リージョンへ。",
+     "pages": "レイテンシールーティングと複数リージョン"
+    },
+    {
+     "id": "c03-ct-007",
+     "chapter": "Route 53 / DNS",
+     "lead": "次の記述のうち正しいものを2つ選びなさい。",
+     "body": "Route 53のDNSSECについて。",
+     "choices": [
+      "KSKはお客様管理のKMSキーから作成する",
+      "ZSKはお客様がローテーションする",
+      "親ゾーンへのDSレコード登録が必要",
+      "プライベートホストゾーンにも署名できる",
+      "KMSキーは任意のリージョンでよい"
+     ],
+     "answer": [
+      1,
+      3
+     ],
+     "multi": 2,
+     "explain": "KSKはus-east-1のKMS非対称キー。ZSKはAWS自動。DS登録で信頼チェーン完成。PHZ非対応。",
+     "pages": "Route 53 DNSSEC署名"
+    },
+    {
+     "id": "c03-ct-008",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "複数リージョンのVPCのリソースに共通サフィックスaws.example.comを割り当てたい。",
+     "choices": [
+      "1つのPHZを全VPCに関連付け、全レコードをそこに作成する",
+      "リージョンごとに別名のPHZを作る",
+      "パブリックゾーンに作る",
+      "VPC毎にhostsを管理する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "PHZは複数VPC・リージョンに関連付け可能。",
+     "pages": "マルチVPC・マルチアカウントのPHZ"
+    },
+    {
+     "id": "c03-ct-009",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "DNSプロバイダーとレジストラをダウンタイムなしでRoute 53に移行する。",
+     "choices": [
+      "レコードをRoute 53にコピーしNSを切替え、反映後にドメイン登録を移管する",
+      "先に登録を移管する",
+      "NS切替え後にレコードを手入力する",
+      "TTLを最大にして切替える"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "解決を維持するため、先にレコードを複製してから段階的に切替える。",
+     "pages": "DNS/ドメインのRoute 53移行"
+    },
+    {
+     "id": "c03-ct-010",
+     "chapter": "Route 53 / DNS",
+     "lead": "次のうち最も適切なものを1つ選びなさい。",
+     "body": "オンプレからSQSのインターフェイスエンドポイントへ、名前解決を含めて到達させたい。",
+     "choices": [
+      "EP固有のDNS名を使う、またはインバウンドEPで標準名を解決する",
+      "標準名をそのまま引く",
+      "パブリックDNSのみ使用",
+      "NATを配置する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "プライベートDNSはVPC内のみ。オンプレはEP固有名またはインバウンドEP経由で解決。",
+     "pages": "VPCエンドポイントのプライベートDNS"
+    }
+   ]
+  }
+ ]
+}

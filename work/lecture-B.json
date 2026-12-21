@@ -1,0 +1,1355 @@
+{
+ "chapters": [
+  {
+   "no": 4,
+   "title": "ELB・CloudFront・Global Accelerator",
+   "headingCount": 5,
+   "basePages": 23,
+   "lessons": [
+    {
+     "id": "c04-l01",
+     "title": "Application Load Balancer",
+     "sections": [
+      "ELBの種類",
+      "ルーティング",
+      "TLS",
+      "クライアントIP・gRPC・mTLS",
+      "スティッキー・スロースタート",
+      "コンテナ連携"
+     ],
+     "pages": [
+      {
+       "id": "c04-l01-p01",
+       "title": "ELBの4種類と選び方",
+       "cont": false,
+       "html": "<p>Elastic Load Balancing(ELB=複数のサーバーへ通信を振り分ける負荷分散サービス)は4種類。試験では「どの層で何を見たいか」で選ぶ。</p><h5>用語</h5><ul><li>L3/L4/L7=通信の階層。IP/TCP・UDP/HTTP等のアプリ層</li><li>TLS=通信を暗号化するプロトコル。パススルー=復号せず素通し</li><li>WAF=Webアプリへの攻撃を防ぐFW(FW=通信制御)</li><li>gRPC=HTTP/2上のRPC、WebSocket=双方向の常時接続</li><li>GENEVE=パケットを包んで運ぶトンネル方式</li><li>アプライアンス=FW/IPS等の機能を持つ仮想機器</li><li>ENI=仮想NIC(IPを持つネットワーク口)</li><li>AZ=リージョン内の独立した設備群</li></ul><table><tr><th>種類</th><th>層</th><th>対象プロトコル</th><th>主な用途</th></tr><tr><td><b>ALB</b></td><td>L7</td><td>HTTP/HTTPS/gRPC/WebSocket</td><td><b class=\"key\">パス・ホスト・ヘッダー</b>で振り分け、WAF連携</td></tr><tr><td><b>NLB</b></td><td>L4</td><td>TCP/UDP/TLS</td><td>超低遅延、<b class=\"key\">静的IP</b>、TLSパススルー</td></tr><tr><td><b>GWLB</b></td><td>L3</td><td>IP(GENEVE)</td><td>サードパーティ<b class=\"key\">アプライアンス</b>の透過検査</td></tr><tr><td>CLB</td><td>L4/L7</td><td>旧世代</td><td>新規では使わない</td></tr></table><ul><li>ALB/NLB/GWLBはいずれも複数AZに分散して配置する</li><li>ロードバランサー自身がVPC内にノード(ENI)を持つ</li><li>PrivateLink(VPC間を非公開で接続する仕組み。エンドポイントサービス)の前段にできるのはNLBとGWLB</li></ul>",
+       "oxIds": [
+        "c04-ox-001",
+        "c04-ox-002"
+       ]
+      },
+      {
+       "id": "c04-l01-p02",
+       "title": "ALBのリスナーとルール",
+       "cont": false,
+       "html": "<p>ALBは「リスナー → ルール → ターゲットグループ」の構造。</p><h5>用語</h5><ul><li>リスナー=待ち受けるポート/プロトコルの設定</li><li>ターゲットグループ(TG)=振り分け先の集まり</li><li>OIDC=外部の認証基盤でログインさせる標準規格</li><li>Cognito=AWSのユーザー認証サービス</li></ul><h5>ルール条件とアクション</h5><table><tr><th>項目</th><th>内容</th></tr><tr><td>条件</td><td><b class=\"key\">パス</b>、ホスト名、HTTPヘッダー、クエリ文字列、HTTPメソッド、<b class=\"key\">送信元IP</b></td></tr><tr><td>アクション</td><td>転送(重み付き複数TGも可)、リダイレクト、固定レスポンス、OIDC/Cognito認証</td></tr><tr><td>ターゲット種別</td><td>インスタンス、<b class=\"key\">IP</b>(オンプレ・ピアリング先)、Lambda(サーバーレスの関数)</td></tr></table><ul><li>IPターゲットは Direct Connect(専用線)/VPN(暗号化接続) 越しのオンプレサーバーも登録できる(RFC1918=10.x等のプライベートIP範囲のみ)</li><li>同一URLでも「/management 以下は社内IPのみ管理TGへ」のように<b class=\"key\">パス＋送信元IP</b>条件を組み合わせられる</li><li>新旧クライアントを1つのALBで新旧バックエンドへ分けるのもルール設計で実現する</li></ul>",
+       "oxIds": [
+        "c04-ox-003",
+        "c04-ox-004"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/General/Users>\n!include <awslib/NetworkingContentDelivery/ElasticLoadBalancingApplicationLoadBalancer>\n!include <awslib/Compute/EC2Instance>\nleft to right direction\nUsers(u,\"クライアント\",\"\")\nElasticLoadBalancingApplicationLoadBalancer(alb,\"ALB\",\"HTTPS:443\")\nEC2Instance(web,\"Web TG\",\"既定ルール\")\nEC2Instance(api,\"API TG\",\"/api/*\")\nEC2Instance(adm,\"管理TG\",\"/management/* かつ 社内IP\")\nu --> alb : HTTPS\nalb --> web : forward\nalb --> api : パス条件\nalb --> adm : パス＋送信元IP条件\n@enduml"
+      },
+      {
+       "id": "c04-l01-p03",
+       "title": "ALBのHTTPS終端と証明書",
+       "cont": false,
+       "html": "<ul><li>HTTPSリスナーに<b class=\"key\">ACM/IAMの証明書</b>(ACM=証明書の発行・管理、IAM=AWSの権限管理)を設定し、ALBでTLSをオフロード(暗号処理をALBが肩代わり)する</li><li>複数ドメインは1リスナーに複数証明書を載せ、<b class=\"key\">SNI</b>(接続時にホスト名を伝え証明書を選ぶ仕組み)で自動選択</li><li>ECC証明書(ECDSA=楕円曲線の署名方式)もALBで利用可能</li><li>ターゲットへ再暗号化するにはTGのプロトコルをHTTPSにする(ターゲット証明書は検証されない)</li><li>HTTPリスナーは HTTPS へのリダイレクトアクションで統一する</li></ul><h5>セキュリティポリシー</h5><table><tr><th>ポリシー例</th><th>特徴</th></tr><tr><td>ELBSecurityPolicy-TLS13-1-2-*</td><td>TLS1.3/1.2、現行の推奨</td></tr><tr><td>ELBSecurityPolicy-<b class=\"key\">FS</b>-1-2-*</td><td><b class=\"key\">Forward Secrecy</b>対応の暗号スイートのみ(セッション毎の一時鍵)</td></tr></table><p>「セッションごとに一意の鍵で過去の通信も守る」要件は、リスナーの<b>セキュリティポリシーをFS対応へ変更</b>する。</p>",
+       "oxIds": [
+        "c04-ox-005",
+        "c04-ox-006"
+       ]
+      },
+      {
+       "id": "c04-l01-p04",
+       "title": "クライアントIP・mTLS・gRPC",
+       "cont": false,
+       "html": "<h5>クライアントIPの把握</h5><ul><li>ALBはプロキシ(通信の中継役)のため、ターゲットが見る送信元はALBのIP</li><li>実IPは<b class=\"key\">X-Forwarded-For</b>ヘッダー(元クライアントIPを載せる。ほかにX-Forwarded-Proto/Port)で受け取る</li><li>Webサーバー側(Apache/nginx等)でこのヘッダーをログ・ACL(許可/拒否の一覧)に使う</li></ul><h5>相互TLS(mTLS)とgRPC</h5><p>mTLS=クライアントも証明書で認証するTLS。トラストストア=信頼する証明書の集合。</p><table><tr><th>モード</th><th>動作</th></tr><tr><td>off</td><td>クライアント証明書を要求しない</td></tr><tr><td><b class=\"key\">verify</b></td><td>トラストストアでクライアント証明書をALBが検証</td></tr><tr><td>passthrough</td><td>証明書をそのままヘッダーでターゲットへ渡す</td></tr></table><ul><li>ALBは<b class=\"key\">gRPC</b>(HTTP/2=HTTP/1.1の高速版、TGのプロトコルバージョンをgRPC)に対応</li><li>クライアント〜バックエンドで<b class=\"trap\">ひっかけ</b>：ALB経由のmTLSはALBで終端されるため、真のエンドツーエンドmTLSが必要ならNLBのTCPパススルー</li></ul>",
+       "oxIds": [
+        "c04-ox-007",
+        "c04-ox-008"
+       ]
+      },
+      {
+       "id": "c04-l01-p05",
+       "title": "スティッキーセッションとスロースタート",
+       "cont": false,
+       "html": "<table><tr><th>機能</th><th>要点</th></tr><tr><td>スティッキー(期間ベース。同一クライアントを同じターゲットへ固定)</td><td>ALBが<b class=\"key\">AWSALB Cookie</b>を発行し同一ターゲットへ固定</td></tr><tr><td>スティッキー(アプリケーション)</td><td>アプリ発行のCookieを使い、ALBが<b class=\"key\">AWSALBAPP</b>で追跡</td></tr><tr><td>スロースタート</td><td>新規ターゲットへのリクエストを30〜900秒かけ段階的に増加</td></tr><tr><td>登録解除の遅延</td><td>削除ターゲットの処理中リクエストを待つ(既定300秒)</td></tr><tr><td>クロスゾーン(他AZのターゲットにも分散)</td><td>ALBは常時有効(TG単位で無効化可)</td></tr></table><ul><li>「リクエストごとにログインを求められる」→ TGでスティッキー(アプリCookie等)を有効化</li><li>ステートレス(セッション情報をサーバーに持たない)なTGは無効、管理アプリTGのみ有効のようにTG単位で設定</li><li><b class=\"trap\">ひっかけ</b>：スロースタートは、TGに<b class=\"key\">正常な既存ターゲットが無い</b>状態で最初に登録されたターゲットには働かない</li></ul>",
+       "oxIds": [
+        "c04-ox-009",
+        "c04-ox-010"
+       ]
+      },
+      {
+       "id": "c04-l01-p06",
+       "title": "ECS/EKSとの連携",
+       "cont": false,
+       "html": "<table><tr><th>環境</th><th>構成</th></tr><tr><td>ECS(AWSのコンテナ実行サービス)</td><td><b class=\"key\">動的ポートマッピング</b>でタスクを同一ホストに複数配置しALB TGへ自動登録</td></tr><tr><td>EKS(Kubernetes管理サービス)のIngress(外部公開ルール)</td><td><b class=\"key\">AWS Load Balancer Controller</b>がIngressからALBを作成</td></tr><tr><td>EKS(Service=Pod群の公開単位)</td><td>同Controllerが type: LoadBalancer からNLBを作成</td></tr></table><ul><li>Pod(コンテナの実行単位)へVPC CNI(PodにVPCのIPを割り当てる部品)でVPCのIPを割り当てれば、ターゲットタイプ<b class=\"key\">IP</b>でPodへ直接分散</li><li>パスルール＋X-Forwarded-Forでマイクロサービスを公開しつつ実IPも取得</li><li>gRPCサービスはALBのHTTPS＋gRPC TG(HTTP/2)で公開できる</li></ul>",
+       "oxIds": [
+        "c04-ox-011"
+       ]
+      }
+     ],
+     "html": "<p>Elastic Load Balancing(ELB=複数のサーバーへ通信を振り分ける負荷分散サービス)は4種類。試験では「どの層で何を見たいか」で選ぶ。</p><h5>用語</h5><ul><li>L3/L4/L7=通信の階層。IP/TCP・UDP/HTTP等のアプリ層</li><li>TLS=通信を暗号化するプロトコル。パススルー=復号せず素通し</li><li>WAF=Webアプリへの攻撃を防ぐFW(FW=通信制御)</li><li>gRPC=HTTP/2上のRPC、WebSocket=双方向の常時接続</li><li>GENEVE=パケットを包んで運ぶトンネル方式</li><li>アプライアンス=FW/IPS等の機能を持つ仮想機器</li><li>ENI=仮想NIC(IPを持つネットワーク口)</li><li>AZ=リージョン内の独立した設備群</li></ul><table><tr><th>種類</th><th>層</th><th>対象プロトコル</th><th>主な用途</th></tr><tr><td><b>ALB</b></td><td>L7</td><td>HTTP/HTTPS/gRPC/WebSocket</td><td><b class=\"key\">パス・ホスト・ヘッダー</b>で振り分け、WAF連携</td></tr><tr><td><b>NLB</b></td><td>L4</td><td>TCP/UDP/TLS</td><td>超低遅延、<b class=\"key\">静的IP</b>、TLSパススルー</td></tr><tr><td><b>GWLB</b></td><td>L3</td><td>IP(GENEVE)</td><td>サードパーティ<b class=\"key\">アプライアンス</b>の透過検査</td></tr><tr><td>CLB</td><td>L4/L7</td><td>旧世代</td><td>新規では使わない</td></tr></table><ul><li>ALB/NLB/GWLBはいずれも複数AZに分散して配置する</li><li>ロードバランサー自身がVPC内にノード(ENI)を持つ</li><li>PrivateLink(VPC間を非公開で接続する仕組み。エンドポイントサービス)の前段にできるのはNLBとGWLB</li></ul><p>ALBは「リスナー → ルール → ターゲットグループ」の構造。</p><h5>用語</h5><ul><li>リスナー=待ち受けるポート/プロトコルの設定</li><li>ターゲットグループ(TG)=振り分け先の集まり</li><li>OIDC=外部の認証基盤でログインさせる標準規格</li><li>Cognito=AWSのユーザー認証サービス</li></ul><h5>ルール条件とアクション</h5><table><tr><th>項目</th><th>内容</th></tr><tr><td>条件</td><td><b class=\"key\">パス</b>、ホスト名、HTTPヘッダー、クエリ文字列、HTTPメソッド、<b class=\"key\">送信元IP</b></td></tr><tr><td>アクション</td><td>転送(重み付き複数TGも可)、リダイレクト、固定レスポンス、OIDC/Cognito認証</td></tr><tr><td>ターゲット種別</td><td>インスタンス、<b class=\"key\">IP</b>(オンプレ・ピアリング先)、Lambda(サーバーレスの関数)</td></tr></table><ul><li>IPターゲットは Direct Connect(専用線)/VPN(暗号化接続) 越しのオンプレサーバーも登録できる(RFC1918=10.x等のプライベートIP範囲のみ)</li><li>同一URLでも「/management 以下は社内IPのみ管理TGへ」のように<b class=\"key\">パス＋送信元IP</b>条件を組み合わせられる</li><li>新旧クライアントを1つのALBで新旧バックエンドへ分けるのもルール設計で実現する</li></ul><ul><li>HTTPSリスナーに<b class=\"key\">ACM/IAMの証明書</b>(ACM=証明書の発行・管理、IAM=AWSの権限管理)を設定し、ALBでTLSをオフロード(暗号処理をALBが肩代わり)する</li><li>複数ドメインは1リスナーに複数証明書を載せ、<b class=\"key\">SNI</b>(接続時にホスト名を伝え証明書を選ぶ仕組み)で自動選択</li><li>ECC証明書(ECDSA=楕円曲線の署名方式)もALBで利用可能</li><li>ターゲットへ再暗号化するにはTGのプロトコルをHTTPSにする(ターゲット証明書は検証されない)</li><li>HTTPリスナーは HTTPS へのリダイレクトアクションで統一する</li></ul><h5>セキュリティポリシー</h5><table><tr><th>ポリシー例</th><th>特徴</th></tr><tr><td>ELBSecurityPolicy-TLS13-1-2-*</td><td>TLS1.3/1.2、現行の推奨</td></tr><tr><td>ELBSecurityPolicy-<b class=\"key\">FS</b>-1-2-*</td><td><b class=\"key\">Forward Secrecy</b>対応の暗号スイートのみ(セッション毎の一時鍵)</td></tr></table><p>「セッションごとに一意の鍵で過去の通信も守る」要件は、リスナーの<b>セキュリティポリシーをFS対応へ変更</b>する。</p><h5>クライアントIPの把握</h5><ul><li>ALBはプロキシ(通信の中継役)のため、ターゲットが見る送信元はALBのIP</li><li>実IPは<b class=\"key\">X-Forwarded-For</b>ヘッダー(元クライアントIPを載せる。ほかにX-Forwarded-Proto/Port)で受け取る</li><li>Webサーバー側(Apache/nginx等)でこのヘッダーをログ・ACL(許可/拒否の一覧)に使う</li></ul><h5>相互TLS(mTLS)とgRPC</h5><p>mTLS=クライアントも証明書で認証するTLS。トラストストア=信頼する証明書の集合。</p><table><tr><th>モード</th><th>動作</th></tr><tr><td>off</td><td>クライアント証明書を要求しない</td></tr><tr><td><b class=\"key\">verify</b></td><td>トラストストアでクライアント証明書をALBが検証</td></tr><tr><td>passthrough</td><td>証明書をそのままヘッダーでターゲットへ渡す</td></tr></table><ul><li>ALBは<b class=\"key\">gRPC</b>(HTTP/2=HTTP/1.1の高速版、TGのプロトコルバージョンをgRPC)に対応</li><li>クライアント〜バックエンドで<b class=\"trap\">ひっかけ</b>：ALB経由のmTLSはALBで終端されるため、真のエンドツーエンドmTLSが必要ならNLBのTCPパススルー</li></ul><table><tr><th>機能</th><th>要点</th></tr><tr><td>スティッキー(期間ベース。同一クライアントを同じターゲットへ固定)</td><td>ALBが<b class=\"key\">AWSALB Cookie</b>を発行し同一ターゲットへ固定</td></tr><tr><td>スティッキー(アプリケーション)</td><td>アプリ発行のCookieを使い、ALBが<b class=\"key\">AWSALBAPP</b>で追跡</td></tr><tr><td>スロースタート</td><td>新規ターゲットへのリクエストを30〜900秒かけ段階的に増加</td></tr><tr><td>登録解除の遅延</td><td>削除ターゲットの処理中リクエストを待つ(既定300秒)</td></tr><tr><td>クロスゾーン(他AZのターゲットにも分散)</td><td>ALBは常時有効(TG単位で無効化可)</td></tr></table><ul><li>「リクエストごとにログインを求められる」→ TGでスティッキー(アプリCookie等)を有効化</li><li>ステートレス(セッション情報をサーバーに持たない)なTGは無効、管理アプリTGのみ有効のようにTG単位で設定</li><li><b class=\"trap\">ひっかけ</b>：スロースタートは、TGに<b class=\"key\">正常な既存ターゲットが無い</b>状態で最初に登録されたターゲットには働かない</li></ul><table><tr><th>環境</th><th>構成</th></tr><tr><td>ECS(AWSのコンテナ実行サービス)</td><td><b class=\"key\">動的ポートマッピング</b>でタスクを同一ホストに複数配置しALB TGへ自動登録</td></tr><tr><td>EKS(Kubernetes管理サービス)のIngress(外部公開ルール)</td><td><b class=\"key\">AWS Load Balancer Controller</b>がIngressからALBを作成</td></tr><tr><td>EKS(Service=Pod群の公開単位)</td><td>同Controllerが type: LoadBalancer からNLBを作成</td></tr></table><ul><li>Pod(コンテナの実行単位)へVPC CNI(PodにVPCのIPを割り当てる部品)でVPCのIPを割り当てれば、ターゲットタイプ<b class=\"key\">IP</b>でPodへ直接分散</li><li>パスルール＋X-Forwarded-Forでマイクロサービスを公開しつつ実IPも取得</li><li>gRPCサービスはALBのHTTPS＋gRPC TG(HTTP/2)で公開できる</li></ul>"
+    },
+    {
+     "id": "c04-l02",
+     "title": "Network Load Balancer",
+     "sections": [
+      "NLB基本",
+      "TLSとパススルー",
+      "ターゲット・IP保持",
+      "AZとクロスゾーン",
+      "ALBとの使い分け"
+     ],
+     "pages": [
+      {
+       "id": "c04-l02-p01",
+       "title": "NLBの基本",
+       "cont": false,
+       "html": "<ul><li>L4(TCP/UDP/TCP_UDP/TLS)、超低遅延・高スループット</li><li>AZごとに<b class=\"key\">静的IP</b>(Elastic IP=固定パブリックIP割当・プライベートIP指定も可)</li><li>セキュリティグループ(SG=ENI単位の仮想FW)をNLBに関連付け可能(ターゲット側でNLBのSGを参照できる)</li><li>AWS PrivateLink(VPC間を非公開接続する仕組み)の前段に置ける</li><li>ヘルスチェック(TCP/HTTP/HTTPS)で異常ターゲットを除外</li></ul><table><tr><th>比較</th><th>ALB</th><th>NLB</th></tr><tr><td>静的IP</td><td>不可</td><td><b class=\"key\">可能</b></td></tr><tr><td>UDP</td><td>不可</td><td>可能</td></tr><tr><td>WAF</td><td>可能</td><td><b class=\"key\">不可</b></td></tr></table><p>クライアントのファイアウォール許可やDNS不可のIoTには、固定IPを持つNLB(またはGlobal Accelerator=固定IPでAWS網へ誘導するサービス)が候補。</p>",
+       "oxIds": [
+        "c04-ox-012",
+        "c04-ox-013"
+       ]
+      },
+      {
+       "id": "c04-l02-p02",
+       "title": "TLSリスナーとTCPパススルー",
+       "cont": false,
+       "html": "<table><tr><th>リスナー</th><th>TLSの扱い</th><th>用途</th></tr><tr><td><b class=\"key\">TLS</b></td><td>NLBで終端(終端=そこで復号。ACM=証明書管理サービス)、ターゲットへ平文または再暗号化</td><td>証明書管理をNLBに集約</td></tr><tr><td><b class=\"key\">TCP</b></td><td>暗号化したままパススルー</td><td>NLBで復号せず<b class=\"key\">エンドツーエンド暗号化</b></td></tr></table><ul><li>「アプリの証明書でクライアント〜EC2を終端せず暗号化」→ TCP:443リスナー＋EC2側でSSL終端</li><li>「途中復号なし・Auto Scaling(負荷で台数を自動増減)へ分散」→ TCPリスナーのNLB</li><li>UDPはTLSにならない(TCP/TLSのみ)</li></ul>",
+       "oxIds": [
+        "c04-ox-014"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/General/Client>\n!include <awslib/NetworkingContentDelivery/ElasticLoadBalancingNetworkLoadBalancer>\n!include <awslib/Compute/EC2Instance>\nleft to right direction\nClient(c,\"クライアント\",\"\")\nElasticLoadBalancingNetworkLoadBalancer(nlb,\"NLB\",\"TCP:443 リスナー\")\nEC2Instance(ec2,\"Auto Scaling EC2\",\"TLS終端\")\nc --> nlb : TLS(暗号化のまま)\nnlb --> ec2 : パススルー\n@enduml"
+      },
+      {
+       "id": "c04-l02-p03",
+       "title": "ターゲットとクライアントIP保持",
+       "cont": false,
+       "html": "<table><tr><th>ターゲット種別</th><th>送信元IP</th></tr><tr><td>インスタンスID</td><td>既定で<b class=\"key\">クライアントIPを保持</b></td></tr><tr><td>IP</td><td>既定ではNLB側のIPになりうる → <b class=\"key\">Proxy Protocol v2</b>(元の送信元IPを付加して渡す仕組み)で通知</td></tr></table><ul><li>オンプレのサーバーはIPターゲットとして登録可(DX=Direct Connect専用線/VPN経由)。HTTPSの分散＋送信元IPアフィニティ(同じ送信元を同じターゲットへ固定)にも対応</li><li>Proxy Protocol v2はTGの属性で有効化し、受信側アプリ/サーバーが解釈できる必要がある</li><li>EKS：NLB＋IPターゲットで<b class=\"key\">externalTrafficPolicy: Local</b>にするとPodに元のクライアントIPが届く</li></ul>",
+       "oxIds": [
+        "c04-ox-015",
+        "c04-ox-016"
+       ]
+      },
+      {
+       "id": "c04-l02-p04",
+       "title": "AZ有効化とクロスゾーン負荷分散",
+       "cont": false,
+       "html": "<table><tr><th>項目</th><th>NLBの挙動</th></tr><tr><td>AZの有効化</td><td>NLB側で<b class=\"key\">AZを有効化</b>しないと、そのAZのターゲットにトラフィックは届かない</td></tr><tr><td>クロスゾーン(他AZのターゲットにも分散)</td><td>既定で<b class=\"key\">無効</b>(ALBは有効)</td></tr><tr><td>有効時</td><td>AZ間でターゲット数に応じ均等分散、AZ間データ転送料金が発生</td></tr><tr><td>無効時</td><td>各AZのNLBノードは自AZのターゲットのみへ分散</td></tr></table><ul><li>新AZにターゲットを追加しても、NLBで当該AZを有効にしていなければ通信不可</li><li>AZ内通信を優先してコストを抑える：クロスゾーンを無効にし、クライアントは<b class=\"key\">AZ別DNS名</b>で自AZのNLBを引く</li><li>ヘルスチェックで異常ターゲットを素早く除外でき、CloudFront(CDN=世界の拠点でコンテンツ配信)のオリジン(配信元)の前段にNLBを置く構成でも切替が早くなる</li></ul>",
+       "oxIds": [
+        "c04-ox-017",
+        "c04-ox-018"
+       ]
+      },
+      {
+       "id": "c04-l02-p05",
+       "title": "ALB・NLB・Global Acceleratorの選択",
+       "cont": false,
+       "html": "<table><tr><th>要件</th><th>選択</th></tr><tr><td>パス/ホストルーティング、WAF、認証</td><td><b class=\"key\">ALB</b></td></tr><tr><td>静的IP、UDP、TLSパススルー、低遅延</td><td><b class=\"key\">NLB</b></td></tr><tr><td>透過的な第三者FW検査(GWLB=検査アプライアンスへ通信を振り分けるLB)</td><td>GWLB</td></tr><tr><td>グローバル静的IP＋バックボーン(AWSの高速な自社網)経由</td><td><b class=\"key\">Global Accelerator</b>＋ALB/NLB</td></tr></table><ul><li>AWSとオンプレ両方のWebサーバーへHTTPSを分散＋セッション固定：ALB(IP TG＋スティッキー)でもNLB(IP TG＋送信元IPアフィニティ)でも実現可。設問の追加要件(L7要件か否か)で決める</li><li>静的IPが要る・WAFが不要ならNLB、パスやWAFが要るならALB</li></ul>",
+       "oxIds": [
+        "c04-ox-019"
+       ]
+      }
+     ],
+     "html": "<ul><li>L4(TCP/UDP/TCP_UDP/TLS)、超低遅延・高スループット</li><li>AZごとに<b class=\"key\">静的IP</b>(Elastic IP=固定パブリックIP割当・プライベートIP指定も可)</li><li>セキュリティグループ(SG=ENI単位の仮想FW)をNLBに関連付け可能(ターゲット側でNLBのSGを参照できる)</li><li>AWS PrivateLink(VPC間を非公開接続する仕組み)の前段に置ける</li><li>ヘルスチェック(TCP/HTTP/HTTPS)で異常ターゲットを除外</li></ul><table><tr><th>比較</th><th>ALB</th><th>NLB</th></tr><tr><td>静的IP</td><td>不可</td><td><b class=\"key\">可能</b></td></tr><tr><td>UDP</td><td>不可</td><td>可能</td></tr><tr><td>WAF</td><td>可能</td><td><b class=\"key\">不可</b></td></tr></table><p>クライアントのファイアウォール許可やDNS不可のIoTには、固定IPを持つNLB(またはGlobal Accelerator=固定IPでAWS網へ誘導するサービス)が候補。</p><table><tr><th>リスナー</th><th>TLSの扱い</th><th>用途</th></tr><tr><td><b class=\"key\">TLS</b></td><td>NLBで終端(終端=そこで復号。ACM=証明書管理サービス)、ターゲットへ平文または再暗号化</td><td>証明書管理をNLBに集約</td></tr><tr><td><b class=\"key\">TCP</b></td><td>暗号化したままパススルー</td><td>NLBで復号せず<b class=\"key\">エンドツーエンド暗号化</b></td></tr></table><ul><li>「アプリの証明書でクライアント〜EC2を終端せず暗号化」→ TCP:443リスナー＋EC2側でSSL終端</li><li>「途中復号なし・Auto Scaling(負荷で台数を自動増減)へ分散」→ TCPリスナーのNLB</li><li>UDPはTLSにならない(TCP/TLSのみ)</li></ul><table><tr><th>ターゲット種別</th><th>送信元IP</th></tr><tr><td>インスタンスID</td><td>既定で<b class=\"key\">クライアントIPを保持</b></td></tr><tr><td>IP</td><td>既定ではNLB側のIPになりうる → <b class=\"key\">Proxy Protocol v2</b>(元の送信元IPを付加して渡す仕組み)で通知</td></tr></table><ul><li>オンプレのサーバーはIPターゲットとして登録可(DX=Direct Connect専用線/VPN経由)。HTTPSの分散＋送信元IPアフィニティ(同じ送信元を同じターゲットへ固定)にも対応</li><li>Proxy Protocol v2はTGの属性で有効化し、受信側アプリ/サーバーが解釈できる必要がある</li><li>EKS：NLB＋IPターゲットで<b class=\"key\">externalTrafficPolicy: Local</b>にするとPodに元のクライアントIPが届く</li></ul><table><tr><th>項目</th><th>NLBの挙動</th></tr><tr><td>AZの有効化</td><td>NLB側で<b class=\"key\">AZを有効化</b>しないと、そのAZのターゲットにトラフィックは届かない</td></tr><tr><td>クロスゾーン(他AZのターゲットにも分散)</td><td>既定で<b class=\"key\">無効</b>(ALBは有効)</td></tr><tr><td>有効時</td><td>AZ間でターゲット数に応じ均等分散、AZ間データ転送料金が発生</td></tr><tr><td>無効時</td><td>各AZのNLBノードは自AZのターゲットのみへ分散</td></tr></table><ul><li>新AZにターゲットを追加しても、NLBで当該AZを有効にしていなければ通信不可</li><li>AZ内通信を優先してコストを抑える：クロスゾーンを無効にし、クライアントは<b class=\"key\">AZ別DNS名</b>で自AZのNLBを引く</li><li>ヘルスチェックで異常ターゲットを素早く除外でき、CloudFront(CDN=世界の拠点でコンテンツ配信)のオリジン(配信元)の前段にNLBを置く構成でも切替が早くなる</li></ul><table><tr><th>要件</th><th>選択</th></tr><tr><td>パス/ホストルーティング、WAF、認証</td><td><b class=\"key\">ALB</b></td></tr><tr><td>静的IP、UDP、TLSパススルー、低遅延</td><td><b class=\"key\">NLB</b></td></tr><tr><td>透過的な第三者FW検査(GWLB=検査アプライアンスへ通信を振り分けるLB)</td><td>GWLB</td></tr><tr><td>グローバル静的IP＋バックボーン(AWSの高速な自社網)経由</td><td><b class=\"key\">Global Accelerator</b>＋ALB/NLB</td></tr></table><ul><li>AWSとオンプレ両方のWebサーバーへHTTPSを分散＋セッション固定：ALB(IP TG＋スティッキー)でもNLB(IP TG＋送信元IPアフィニティ)でも実現可。設問の追加要件(L7要件か否か)で決める</li><li>静的IPが要る・WAFが不要ならNLB、パスやWAFが要るならALB</li></ul>"
+    },
+    {
+     "id": "c04-l03",
+     "title": "Gateway Load Balancer",
+     "sections": [
+      "GWLBの仕組み",
+      "ルーティング設計",
+      "クロスアカウント",
+      "可用性・NAT"
+     ],
+     "pages": [
+      {
+       "id": "c04-l03-p01",
+       "title": "GWLBの仕組み",
+       "cont": false,
+       "html": "<ul><li>L3で動作し、あらゆるIPトラフィックをアプライアンス(FW/IPS等の検査機器)へ透過転送(通信経路を変えずに検査)</li><li>アプライアンスとの間は<b class=\"key\">GENEVE(UDP 6081)</b>でカプセル化(元のパケットを包んで運ぶ)</li><li>GWLBは<b class=\"key\">ロードバランサー＋透過ゲートウェイ</b>を兼ねる</li><li>トラフィックの出入口は<b class=\"key\">GWLBエンドポイント(GWLBE)</b>(PrivateLink=VPC間を非公開接続する仕組みの一種)</li><li>5タプル(送信元/宛先のIP・ポートとプロトコル)でフローを同一アプライアンスに固定(往復を同じ機器へ=対称性)</li></ul><table><tr><th>要素</th><th>役割</th></tr><tr><td>GWLB</td><td>アプライアンス群のL3分散</td></tr><tr><td>GWLBE</td><td>各VPCサブネットに置く転送入口(ルートテーブルの転送先)</td></tr><tr><td>アプライアンス</td><td>FW/IPS(IPS=不正通信の検知・遮断)等のEC2フリート(EC2群。Auto Scaling可)</td></tr></table>",
+       "oxIds": [
+        "c04-ox-020",
+        "c04-ox-021"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/ElasticLoadBalancingGatewayLoadBalancer>\n!include <awslib/NetworkingContentDelivery/VPCEndpoints>\n!include <awslib/Compute/EC2Instance>\nleft to right direction\nVPCEndpoints(e,\"GWLBエンドポイント\",\"アプリVPC\")\nElasticLoadBalancingGatewayLoadBalancer(g,\"GWLB\",\"検査VPC\")\nEC2Instance(a1,\"FWアプライアンス1\",\"AZ-a\")\nEC2Instance(a2,\"FWアプライアンス2\",\"AZ-b\")\ne --> g : PrivateLink\ng --> a1 : GENEVE UDP 6081\ng --> a2 : GENEVE UDP 6081\n@enduml"
+      },
+      {
+       "id": "c04-l03-p02",
+       "title": "ルーティング設計(インターネット出入口)",
+       "cont": false,
+       "html": "<h5>用語</h5><ul><li>RT=ルートテーブル(通信の経路表)</li><li>IGW=VPCとインターネットを結ぶ出入口</li><li>0.0.0.0/0=すべての宛先(デフォルトルート)</li><li>スポーク=各業務用VPC</li><li>アウトバウンド/インバウンド=外向き/内向きの通信</li><li>エッジ関連付け=IGWにRTを付け、入る通信の経路を制御</li></ul><h5>アウトバウンド(スポーク → インターネット)</h5><ul><li>① ワークロードのサブネットRT：0.0.0.0/0 → <b class=\"key\">GWLBE</b></li><li>② GWLB → アプライアンスで検査 → GWLBへ戻す</li><li>③ GWLBEサブネットのRT：0.0.0.0/0 → <b class=\"key\">IGW</b> → インターネット</li></ul><h5>インバウンド(インターネット → EC2)</h5><ul><li>IGWに<b class=\"key\">エッジ関連付け</b>したRT：ワークロードサブネットCIDR → GWLBE</li><li>ワークロードサブネットRT：0.0.0.0/0 → 同GWLBE(戻りも検査)</li><li>「環境を変えず全流入をFW群で検査」= GWLBE作成＋IGWエッジRT＋サブネットRT更新</li></ul>",
+       "oxIds": [
+        "c04-ox-022"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/General/Internet>\n!include <awslib/NetworkingContentDelivery/VPCInternetGateway>\n!include <awslib/NetworkingContentDelivery/VPCEndpoints>\n!include <awslib/NetworkingContentDelivery/ElasticLoadBalancingGatewayLoadBalancer>\n!include <awslib/Compute/EC2Instance>\nleft to right direction\nInternet(i,\"インターネット\",\"\")\nVPCInternetGateway(igw,\"IGW\",\"エッジRT: 宛先→GWLBE\")\nVPCEndpoints(e,\"GWLBE\",\"検査入口\")\nElasticLoadBalancingGatewayLoadBalancer(g,\"GWLB\",\"\")\nEC2Instance(fw,\"FWアプライアンス\",\"\")\nEC2Instance(web,\"Webサーバー\",\"\")\ni --> igw\nigw --> e : ①\ne --> g : ②\ng --> fw : ③検査\ne --> web : ④検査後\n@enduml"
+      },
+      {
+       "id": "c04-l03-p03",
+       "title": "クロスアカウント検査(エンドポイントサービス)",
+       "cont": false,
+       "html": "<ul><li>検査(セキュリティ)VPC側で、GWLBを<b class=\"key\">VPCエンドポイントサービス</b>(自VPCのサービスを他VPCへ公開する機能)として公開</li><li>各アプリVPC(別アカウント可)に<b class=\"key\">GWLBエンドポイント</b>を作成し、ルートテーブルのターゲットに設定</li><li>サービス側でアカウント/Organization(複数アカウントの管理組織)を許可し、必要なら承諾を要求</li><li>WorkSpaces(AWSの仮想デスクトップ)のVPC AからVPC B(別アカウント)のFWへ通す場合もこの構成</li></ul><table><tr><th>TGW(VPC同士を束ねるハブ)経由の集中検査</th><th>注意</th></tr><tr><td>検査VPCアタッチメント(TGWへの接続口)で<b class=\"key\">アプライアンスモード</b>有効</td><td>AZ間の往復経路が非対称にならないようにする</td></tr></table>",
+       "oxIds": [
+        "c04-ox-023"
+       ]
+      },
+      {
+       "id": "c04-l03-p04",
+       "title": "可用性・NAT・コスト",
+       "cont": false,
+       "html": "<ul><li>AZごとにアプライアンスが1台だと障害時に断。<b class=\"key\">AZごとに複数台</b>配置</li><li>GWLBの<b class=\"key\">クロスゾーン負荷分散</b>(他AZにも分散)は既定で無効。有効にすれば他AZのアプライアンスへ退避可</li><li>コスト効率の高いNAT：アプライアンスにパブリック/プライベートの<b class=\"key\">2つのNIC</b>(NIC=ネットワークインターフェース)を持たせ、アプライアンス自身がNAT(IP変換)して直接IGWへ出す</li><li>医療等で暗号化＋検査＋DDoSなら：MACsec(専用線区間のL2暗号化)対応のDX(Direct Connect)、GWLB＋第三者FW、Shield Advanced(有料のDDoS対策)を組み合わせる</li></ul><table><tr><th>障害要因</th><th>対策</th></tr><tr><td>アプライアンス障害</td><td>ヘルスチェックで自動除外、Auto Scalingで補充</td></tr><tr><td>AZ全体障害</td><td>クロスゾーン有効化＋他AZにも台数</td></tr></table>",
+       "oxIds": [
+        "c04-ox-024",
+        "c04-ox-025"
+       ]
+      }
+     ],
+     "html": "<ul><li>L3で動作し、あらゆるIPトラフィックをアプライアンス(FW/IPS等の検査機器)へ透過転送(通信経路を変えずに検査)</li><li>アプライアンスとの間は<b class=\"key\">GENEVE(UDP 6081)</b>でカプセル化(元のパケットを包んで運ぶ)</li><li>GWLBは<b class=\"key\">ロードバランサー＋透過ゲートウェイ</b>を兼ねる</li><li>トラフィックの出入口は<b class=\"key\">GWLBエンドポイント(GWLBE)</b>(PrivateLink=VPC間を非公開接続する仕組みの一種)</li><li>5タプル(送信元/宛先のIP・ポートとプロトコル)でフローを同一アプライアンスに固定(往復を同じ機器へ=対称性)</li></ul><table><tr><th>要素</th><th>役割</th></tr><tr><td>GWLB</td><td>アプライアンス群のL3分散</td></tr><tr><td>GWLBE</td><td>各VPCサブネットに置く転送入口(ルートテーブルの転送先)</td></tr><tr><td>アプライアンス</td><td>FW/IPS(IPS=不正通信の検知・遮断)等のEC2フリート(EC2群。Auto Scaling可)</td></tr></table><h5>用語</h5><ul><li>RT=ルートテーブル(通信の経路表)</li><li>IGW=VPCとインターネットを結ぶ出入口</li><li>0.0.0.0/0=すべての宛先(デフォルトルート)</li><li>スポーク=各業務用VPC</li><li>アウトバウンド/インバウンド=外向き/内向きの通信</li><li>エッジ関連付け=IGWにRTを付け、入る通信の経路を制御</li></ul><h5>アウトバウンド(スポーク → インターネット)</h5><ul><li>① ワークロードのサブネットRT：0.0.0.0/0 → <b class=\"key\">GWLBE</b></li><li>② GWLB → アプライアンスで検査 → GWLBへ戻す</li><li>③ GWLBEサブネットのRT：0.0.0.0/0 → <b class=\"key\">IGW</b> → インターネット</li></ul><h5>インバウンド(インターネット → EC2)</h5><ul><li>IGWに<b class=\"key\">エッジ関連付け</b>したRT：ワークロードサブネットCIDR → GWLBE</li><li>ワークロードサブネットRT：0.0.0.0/0 → 同GWLBE(戻りも検査)</li><li>「環境を変えず全流入をFW群で検査」= GWLBE作成＋IGWエッジRT＋サブネットRT更新</li></ul><ul><li>検査(セキュリティ)VPC側で、GWLBを<b class=\"key\">VPCエンドポイントサービス</b>(自VPCのサービスを他VPCへ公開する機能)として公開</li><li>各アプリVPC(別アカウント可)に<b class=\"key\">GWLBエンドポイント</b>を作成し、ルートテーブルのターゲットに設定</li><li>サービス側でアカウント/Organization(複数アカウントの管理組織)を許可し、必要なら承諾を要求</li><li>WorkSpaces(AWSの仮想デスクトップ)のVPC AからVPC B(別アカウント)のFWへ通す場合もこの構成</li></ul><table><tr><th>TGW(VPC同士を束ねるハブ)経由の集中検査</th><th>注意</th></tr><tr><td>検査VPCアタッチメント(TGWへの接続口)で<b class=\"key\">アプライアンスモード</b>有効</td><td>AZ間の往復経路が非対称にならないようにする</td></tr></table><ul><li>AZごとにアプライアンスが1台だと障害時に断。<b class=\"key\">AZごとに複数台</b>配置</li><li>GWLBの<b class=\"key\">クロスゾーン負荷分散</b>(他AZにも分散)は既定で無効。有効にすれば他AZのアプライアンスへ退避可</li><li>コスト効率の高いNAT：アプライアンスにパブリック/プライベートの<b class=\"key\">2つのNIC</b>(NIC=ネットワークインターフェース)を持たせ、アプライアンス自身がNAT(IP変換)して直接IGWへ出す</li><li>医療等で暗号化＋検査＋DDoSなら：MACsec(専用線区間のL2暗号化)対応のDX(Direct Connect)、GWLB＋第三者FW、Shield Advanced(有料のDDoS対策)を組み合わせる</li></ul><table><tr><th>障害要因</th><th>対策</th></tr><tr><td>アプライアンス障害</td><td>ヘルスチェックで自動除外、Auto Scalingで補充</td></tr><tr><td>AZ全体障害</td><td>クロスゾーン有効化＋他AZにも台数</td></tr></table>"
+    },
+    {
+     "id": "c04-l04",
+     "title": "Amazon CloudFront",
+     "sections": [
+      "基本",
+      "HTTPS",
+      "オリジン保護",
+      "エッジ関数・暗号化",
+      "オリジン可用性"
+     ],
+     "pages": [
+      {
+       "id": "c04-l04-p01",
+       "title": "CloudFrontの基本",
+       "cont": false,
+       "html": "<h5>用語</h5><ul><li>CloudFront=世界の拠点でコンテンツを配信するCDN</li><li>エッジロケーション=世界各地の配信拠点</li><li>オリジン=配信元(S3/ALB等)</li><li>キャッシュ/TTL=一時保存/その保持時間</li><li>DDoS=大量通信でサービス停止を狙う攻撃</li></ul><ul><li>世界中の<b class=\"key\">エッジロケーション</b>でコンテンツをキャッシュし、低遅延・オリジン負荷軽減</li><li>オリジン：S3、ALB/NLB、EC2、任意のHTTPサーバー、<b class=\"key\">VPCオリジン</b>(プライベートサブネット内ALB/NLB/EC2)</li><li><b class=\"key\">キャッシュ動作</b>でパスパターン別にオリジン・TTL・許可メソッドを分ける</li><li>S3は<b class=\"key\">OAC</b>(Origin Access Control=S3をCloudFront専用に開放する仕組み)でCloudFront経由のみに制限</li><li>静的コンテンツ中心ならALBのみより低レイテンシ・低コスト</li></ul><table><tr><th>目的</th><th>機能</th></tr><tr><td>限定配布</td><td>署名付きURL/Cookie(期限付き認可)、地理制限(国単位で制限)</td></tr><tr><td>攻撃防御</td><td>AWS WAF(Web攻撃防御)、Shield(DDoS防御)</td></tr><tr><td>更新反映</td><td>キャッシュ無効化(Invalidation=キャッシュを強制削除)</td></tr></table>",
+       "oxIds": [
+        "c04-ox-026",
+        "c04-ox-027"
+       ]
+      },
+      {
+       "id": "c04-l04-p02",
+       "title": "HTTPSと証明書",
+       "cont": false,
+       "html": "<table><tr><th>区間</th><th>設定</th></tr><tr><td>ビューア(閲覧クライアント)→CloudFront</td><td>ビューアプロトコルポリシー：<b class=\"key\">HTTPSへリダイレクト</b>/HTTPSのみ</td></tr><tr><td>CloudFront→オリジン</td><td>オリジンプロトコルポリシー：HTTPSのみ</td></tr><tr><td>独自ドメイン証明書</td><td><b class=\"key\">ACMのus-east-1</b>で発行(CloudFront用の制約。ACM=証明書管理サービス)</td></tr><tr><td>ALB側の証明書</td><td>ALBのリージョンのACM。ホスト名が一致する必要</td></tr></table><ul><li>全区間HTTPS化：CloudFrontのカスタム証明書＋リダイレクト、ALBにACM証明書のHTTPSリスナー(HTTP削除)、EC2も証明書付きHTTPS TG</li><li>独自ドメインでは<b class=\"key\">SNI</b>(ホスト名で証明書を選ぶ方式)が一般的(専用IPは追加料金)</li><li>ALBのALPN(TLS接続時にHTTP/2等を選ぶ拡張)・TLSポリシーでビューア側暗号強度を制御</li></ul>",
+       "oxIds": [
+        "c04-ox-028",
+        "c04-ox-029"
+       ]
+      },
+      {
+       "id": "c04-l04-p03",
+       "title": "オリジン(ALB)をCloudFront経由のみにする",
+       "cont": false,
+       "html": "<table><tr><th>手段</th><th>内容</th></tr><tr><td><b class=\"key\">マネージドプレフィックスリスト</b></td><td>ALBのSGにCloudFront専用の AWS管理PL(PL=プレフィックスリスト。CIDRの名前付き一覧)(com.amazonaws.global.cloudfront.origin-facing)を許可。IP更新に自動追従</td></tr><tr><td>カスタムヘッダー</td><td>CloudFrontが付与する秘密ヘッダーをALBルールで検証</td></tr><tr><td><b class=\"key\">VPCオリジン</b></td><td>ALBをプライベートサブネットに置きIGW(インターネットゲートウェイ)不要</td></tr><tr><td>WAF</td><td>CloudFront側にWeb ACL(WAFのルール集)を適用</td></tr></table><ul><li>最も運用が軽いのは、ALBのSGへ<b class=\"key\">CloudFrontのマネージドプレフィックスリスト</b>を指定する方法</li><li>IPレンジを手で列挙するとSGの上限・追従漏れが発生する</li></ul>",
+       "oxIds": [
+        "c04-ox-030"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/General/Users>\n!include <awslib/NetworkingContentDelivery/CloudFront>\n!include <awslib/SecurityIdentityCompliance/WAF>\n!include <awslib/NetworkingContentDelivery/ElasticLoadBalancingApplicationLoadBalancer>\n!include <awslib/Compute/EC2Instance>\nleft to right direction\nUsers(u,\"ユーザー\",\"\")\nCloudFront(cf,\"CloudFront\",\"HTTPS\")\nWAF(w,\"AWS WAF\",\"Web ACL\")\nElasticLoadBalancingApplicationLoadBalancer(alb,\"ALB\",\"SG: CloudFront PLのみ許可\")\nEC2Instance(ec2,\"EC2\",\"HTTPS TG\")\nu --> cf : HTTPS\nw ..> cf : 関連付け\ncf --> alb : HTTPS(オリジン)\nalb --> ec2 : HTTPS\n@enduml"
+      },
+      {
+       "id": "c04-l04-p04",
+       "title": "エッジ関数・署名・フィールドレベル暗号化",
+       "cont": false,
+       "html": "<table><tr><th>項目</th><th>CloudFront Functions(軽量なエッジ関数)</th><th>Lambda@Edge(エッジで動くLambda)</th></tr><tr><td>言語</td><td>JavaScript</td><td>Node.js/Python</td></tr><tr><td>イベント</td><td>ビューアリクエスト/レスポンスのみ</td><td><b class=\"key\">ビューア＋オリジン</b>の4イベント</td></tr><tr><td>実行時間・外部通信</td><td>極短時間・ネットワーク不可</td><td>数秒・<b class=\"key\">外部通信可</b></td></tr><tr><td>コスト</td><td>低</td><td>高め</td></tr></table><ul><li>エッジで認証トークン(JWT=署名付きの認証情報)を検証：ビューアリクエストで実行し、未認証は拒否/リダイレクト</li><li>署名付きURL/Cookieで有料コンテンツを配布</li><li><b class=\"key\">フィールドレベル暗号化</b>：CloudFrontに<b class=\"key\">公開鍵</b>(暗号化用。復号は対の秘密鍵)を登録し、指定フィールド(カード番号等)をエッジで暗号化。復号できるのは秘密鍵を持つ後段のみ</li></ul>",
+       "oxIds": [
+        "c04-ox-031",
+        "c04-ox-032"
+       ]
+      },
+      {
+       "id": "c04-l04-p05",
+       "title": "オリジンの可用性とフェイルオーバー",
+       "cont": false,
+       "html": "<ul><li><b class=\"key\">オリジングループ</b>：プライマリ/セカンダリを指定し、特定のHTTPステータス(5xx=サーバーエラー等)や接続失敗でセカンダリへ切替(GET/HEAD/OPTIONS)</li><li>ヘルスチェックで素早く切り替えたい場合：各オリジンの前に<b class=\"key\">NLB</b>を置き、CloudFrontのオリジンはNLBとする(ライブ配信で数秒〜十数秒の切替要件)</li><li>世界中の企業顧客へALB上アプリを低遅延で提供：<b class=\"key\">CloudFront</b>をALBの前段に置く</li><li>静的コンテンツ＋ALBまでの暗号化：ALBのHTTPSリスナー＋CloudFrontでHTTPS強制</li></ul><table><tr><th>目的</th><th>機能</th></tr><tr><td>フェイルオーバー</td><td>オリジングループ</td></tr><tr><td>負荷軽減</td><td>Origin Shield(集約キャッシュ層)</td></tr><tr><td>地域制限</td><td>地理的制限(国単位で配信可否を設定)</td></tr></table>",
+       "oxIds": [
+        "c04-ox-033"
+       ]
+      }
+     ],
+     "html": "<h5>用語</h5><ul><li>CloudFront=世界の拠点でコンテンツを配信するCDN</li><li>エッジロケーション=世界各地の配信拠点</li><li>オリジン=配信元(S3/ALB等)</li><li>キャッシュ/TTL=一時保存/その保持時間</li><li>DDoS=大量通信でサービス停止を狙う攻撃</li></ul><ul><li>世界中の<b class=\"key\">エッジロケーション</b>でコンテンツをキャッシュし、低遅延・オリジン負荷軽減</li><li>オリジン：S3、ALB/NLB、EC2、任意のHTTPサーバー、<b class=\"key\">VPCオリジン</b>(プライベートサブネット内ALB/NLB/EC2)</li><li><b class=\"key\">キャッシュ動作</b>でパスパターン別にオリジン・TTL・許可メソッドを分ける</li><li>S3は<b class=\"key\">OAC</b>(Origin Access Control=S3をCloudFront専用に開放する仕組み)でCloudFront経由のみに制限</li><li>静的コンテンツ中心ならALBのみより低レイテンシ・低コスト</li></ul><table><tr><th>目的</th><th>機能</th></tr><tr><td>限定配布</td><td>署名付きURL/Cookie(期限付き認可)、地理制限(国単位で制限)</td></tr><tr><td>攻撃防御</td><td>AWS WAF(Web攻撃防御)、Shield(DDoS防御)</td></tr><tr><td>更新反映</td><td>キャッシュ無効化(Invalidation=キャッシュを強制削除)</td></tr></table><table><tr><th>区間</th><th>設定</th></tr><tr><td>ビューア(閲覧クライアント)→CloudFront</td><td>ビューアプロトコルポリシー：<b class=\"key\">HTTPSへリダイレクト</b>/HTTPSのみ</td></tr><tr><td>CloudFront→オリジン</td><td>オリジンプロトコルポリシー：HTTPSのみ</td></tr><tr><td>独自ドメイン証明書</td><td><b class=\"key\">ACMのus-east-1</b>で発行(CloudFront用の制約。ACM=証明書管理サービス)</td></tr><tr><td>ALB側の証明書</td><td>ALBのリージョンのACM。ホスト名が一致する必要</td></tr></table><ul><li>全区間HTTPS化：CloudFrontのカスタム証明書＋リダイレクト、ALBにACM証明書のHTTPSリスナー(HTTP削除)、EC2も証明書付きHTTPS TG</li><li>独自ドメインでは<b class=\"key\">SNI</b>(ホスト名で証明書を選ぶ方式)が一般的(専用IPは追加料金)</li><li>ALBのALPN(TLS接続時にHTTP/2等を選ぶ拡張)・TLSポリシーでビューア側暗号強度を制御</li></ul><table><tr><th>手段</th><th>内容</th></tr><tr><td><b class=\"key\">マネージドプレフィックスリスト</b></td><td>ALBのSGにCloudFront専用の AWS管理PL(PL=プレフィックスリスト。CIDRの名前付き一覧)(com.amazonaws.global.cloudfront.origin-facing)を許可。IP更新に自動追従</td></tr><tr><td>カスタムヘッダー</td><td>CloudFrontが付与する秘密ヘッダーをALBルールで検証</td></tr><tr><td><b class=\"key\">VPCオリジン</b></td><td>ALBをプライベートサブネットに置きIGW(インターネットゲートウェイ)不要</td></tr><tr><td>WAF</td><td>CloudFront側にWeb ACL(WAFのルール集)を適用</td></tr></table><ul><li>最も運用が軽いのは、ALBのSGへ<b class=\"key\">CloudFrontのマネージドプレフィックスリスト</b>を指定する方法</li><li>IPレンジを手で列挙するとSGの上限・追従漏れが発生する</li></ul><table><tr><th>項目</th><th>CloudFront Functions(軽量なエッジ関数)</th><th>Lambda@Edge(エッジで動くLambda)</th></tr><tr><td>言語</td><td>JavaScript</td><td>Node.js/Python</td></tr><tr><td>イベント</td><td>ビューアリクエスト/レスポンスのみ</td><td><b class=\"key\">ビューア＋オリジン</b>の4イベント</td></tr><tr><td>実行時間・外部通信</td><td>極短時間・ネットワーク不可</td><td>数秒・<b class=\"key\">外部通信可</b></td></tr><tr><td>コスト</td><td>低</td><td>高め</td></tr></table><ul><li>エッジで認証トークン(JWT=署名付きの認証情報)を検証：ビューアリクエストで実行し、未認証は拒否/リダイレクト</li><li>署名付きURL/Cookieで有料コンテンツを配布</li><li><b class=\"key\">フィールドレベル暗号化</b>：CloudFrontに<b class=\"key\">公開鍵</b>(暗号化用。復号は対の秘密鍵)を登録し、指定フィールド(カード番号等)をエッジで暗号化。復号できるのは秘密鍵を持つ後段のみ</li></ul><ul><li><b class=\"key\">オリジングループ</b>：プライマリ/セカンダリを指定し、特定のHTTPステータス(5xx=サーバーエラー等)や接続失敗でセカンダリへ切替(GET/HEAD/OPTIONS)</li><li>ヘルスチェックで素早く切り替えたい場合：各オリジンの前に<b class=\"key\">NLB</b>を置き、CloudFrontのオリジンはNLBとする(ライブ配信で数秒〜十数秒の切替要件)</li><li>世界中の企業顧客へALB上アプリを低遅延で提供：<b class=\"key\">CloudFront</b>をALBの前段に置く</li><li>静的コンテンツ＋ALBまでの暗号化：ALBのHTTPSリスナー＋CloudFrontでHTTPS強制</li></ul><table><tr><th>目的</th><th>機能</th></tr><tr><td>フェイルオーバー</td><td>オリジングループ</td></tr><tr><td>負荷軽減</td><td>Origin Shield(集約キャッシュ層)</td></tr><tr><td>地域制限</td><td>地理的制限(国単位で配信可否を設定)</td></tr></table>"
+    },
+    {
+     "id": "c04-l05",
+     "title": "AWS Global Accelerator",
+     "sections": [
+      "概要",
+      "構成要素",
+      "活用パターン"
+     ],
+     "pages": [
+      {
+       "id": "c04-l05-p01",
+       "title": "Global Acceleratorの概要",
+       "cont": false,
+       "html": "<ul><li>固定の<b class=\"key\">静的エニーキャストIP</b>(2つ。Anycast=同一IPで最寄り拠点へ到達)をAWSエッジで受け、<b class=\"key\">AWSグローバルバックボーン</b>(AWS自社の高速網)でリージョンへ転送</li><li>TCP/UDPに対応(HTTP以外も可)、DNS非依存のIoT等にも向く</li><li>エンドポイント：ALB、NLB、EC2、Elastic IP(固定パブリックIP)</li><li>ヘルスチェックによる数十秒以内の自動フェイルオーバー</li><li>ALB/EC2は<b class=\"key\">クライアントIP保持</b>が可能</li></ul><table><tr><th>比較</th><th>CloudFront</th><th>Global Accelerator</th></tr><tr><td>主目的</td><td><b class=\"key\">キャッシュ配信</b>(HTTP)</td><td><b class=\"key\">経路最適化</b>(TCP/UDP、キャッシュなし)</td></tr><tr><td>IP</td><td>変動(IPレンジ公開)</td><td>固定2個</td></tr></table>",
+       "oxIds": [
+        "c04-ox-034",
+        "c04-ox-035"
+       ]
+      },
+      {
+       "id": "c04-l05-p02",
+       "title": "構成要素とトラフィック制御",
+       "cont": false,
+       "html": "<table><tr><th>要素</th><th>内容</th></tr><tr><td>アクセラレータ</td><td>静的IPを持つ最上位リソース</td></tr><tr><td>リスナー</td><td>ポート/プロトコル(TCP/UDP)、クライアントアフィニティ(同一クライアントを同じ宛先へ固定)</td></tr><tr><td><b class=\"key\">エンドポイントグループ</b></td><td>リージョン単位。<b class=\"key\">トラフィックダイヤル</b>(0〜100%)で受信割合を調整</td></tr><tr><td>エンドポイント</td><td>ALB/NLB/EC2/EIP(固定パブリックIP)。重み付け(0〜255)</td></tr></table><ul><li>新リージョンへのロールアウト：新グループの<b class=\"key\">ダイヤルを段階的に上げる</b></li><li>障害・メンテ時：<b class=\"key\">ダイヤルを0%</b>にしてトラフィックを退避</li></ul>",
+       "oxIds": [
+        "c04-ox-036"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/General/Users>\n!include <awslib/NetworkingContentDelivery/GlobalAccelerator>\n!include <awslib/NetworkingContentDelivery/ElasticLoadBalancingNetworkLoadBalancer>\n!include <awslib/Compute/EC2Instance>\nleft to right direction\nUsers(u,\"世界のユーザー\",\"\")\nGlobalAccelerator(ga,\"Global Accelerator\",\"静的エニーキャストIP\")\nElasticLoadBalancingNetworkLoadBalancer(n1,\"NLB 東京\",\"ダイヤル 90%\")\nElasticLoadBalancingNetworkLoadBalancer(n2,\"NLB 新リージョン\",\"ダイヤル 10%\")\nEC2Instance(e1,\"EC2群\",\"\")\nEC2Instance(e2,\"EC2群\",\"\")\nu --> ga : 最寄りエッジ→バックボーン\nga --> n1\nga --> n2\nn1 --> e1\nn2 --> e2\n@enduml"
+      },
+      {
+       "id": "c04-l05-p03",
+       "title": "活用パターン",
+       "cont": false,
+       "html": "<table><tr><th>要件</th><th>構成</th></tr><tr><td>独自TCP/UDPアプリを低遅延、DNS名は維持</td><td>GA(Global Accelerator)の静的IP＋<b class=\"key\">Route 53エイリアス</b>(Route 53=AWSのDNS。エイリアス=AWSリソースを指す別名)</td></tr><tr><td>DNS解決できないIoTの接続先を固定</td><td>GAの<b class=\"key\">固定IP</b>を前段、背後にNLB(Auto Scaling)</td></tr><tr><td>南アジア等でUDPのパケット損失</td><td><b class=\"key\">早期にバックボーン取込</b>(入口で早くAWS網へ)で経路最適化</td></tr><tr><td>別アカウントのALBを公開</td><td>ネットワークアカウントのGA＋<b class=\"key\">クロスアカウントのエンドポイント</b></td></tr><tr><td>ALBをIGW経由で直接公開したくない</td><td>プライベートサブネットのALBをGAのエンドポイントに(VPCにIGW=インターネットの出入口が必要)</td></tr><tr><td>8リージョンのALBを単一ドメインで最小遅延</td><td>Route 53レイテンシールーティング(最小遅延のリージョンへ誘導)、GA、ACM(証明書管理。ALB用証明書)</td></tr></table><ul><li>GAのエンドポイントにはALBを追加でき、リージョン間フェイルオーバーも自動（静的エニーキャストIPのためDNSキャッシュ/TTL(キャッシュ保持時間)に依存しない）</li><li>ACM証明書はリージョン固有：複数リージョンのALBで同一ドメインを使うなら各リージョンで証明書を取得（CloudFront用のみus-east-1）</li></ul>",
+       "oxIds": [
+        "c04-ox-037",
+        "c04-ox-038"
+       ]
+      }
+     ],
+     "html": "<ul><li>固定の<b class=\"key\">静的エニーキャストIP</b>(2つ。Anycast=同一IPで最寄り拠点へ到達)をAWSエッジで受け、<b class=\"key\">AWSグローバルバックボーン</b>(AWS自社の高速網)でリージョンへ転送</li><li>TCP/UDPに対応(HTTP以外も可)、DNS非依存のIoT等にも向く</li><li>エンドポイント：ALB、NLB、EC2、Elastic IP(固定パブリックIP)</li><li>ヘルスチェックによる数十秒以内の自動フェイルオーバー</li><li>ALB/EC2は<b class=\"key\">クライアントIP保持</b>が可能</li></ul><table><tr><th>比較</th><th>CloudFront</th><th>Global Accelerator</th></tr><tr><td>主目的</td><td><b class=\"key\">キャッシュ配信</b>(HTTP)</td><td><b class=\"key\">経路最適化</b>(TCP/UDP、キャッシュなし)</td></tr><tr><td>IP</td><td>変動(IPレンジ公開)</td><td>固定2個</td></tr></table><table><tr><th>要素</th><th>内容</th></tr><tr><td>アクセラレータ</td><td>静的IPを持つ最上位リソース</td></tr><tr><td>リスナー</td><td>ポート/プロトコル(TCP/UDP)、クライアントアフィニティ(同一クライアントを同じ宛先へ固定)</td></tr><tr><td><b class=\"key\">エンドポイントグループ</b></td><td>リージョン単位。<b class=\"key\">トラフィックダイヤル</b>(0〜100%)で受信割合を調整</td></tr><tr><td>エンドポイント</td><td>ALB/NLB/EC2/EIP(固定パブリックIP)。重み付け(0〜255)</td></tr></table><ul><li>新リージョンへのロールアウト：新グループの<b class=\"key\">ダイヤルを段階的に上げる</b></li><li>障害・メンテ時：<b class=\"key\">ダイヤルを0%</b>にしてトラフィックを退避</li></ul><table><tr><th>要件</th><th>構成</th></tr><tr><td>独自TCP/UDPアプリを低遅延、DNS名は維持</td><td>GA(Global Accelerator)の静的IP＋<b class=\"key\">Route 53エイリアス</b>(Route 53=AWSのDNS。エイリアス=AWSリソースを指す別名)</td></tr><tr><td>DNS解決できないIoTの接続先を固定</td><td>GAの<b class=\"key\">固定IP</b>を前段、背後にNLB(Auto Scaling)</td></tr><tr><td>南アジア等でUDPのパケット損失</td><td><b class=\"key\">早期にバックボーン取込</b>(入口で早くAWS網へ)で経路最適化</td></tr><tr><td>別アカウントのALBを公開</td><td>ネットワークアカウントのGA＋<b class=\"key\">クロスアカウントのエンドポイント</b></td></tr><tr><td>ALBをIGW経由で直接公開したくない</td><td>プライベートサブネットのALBをGAのエンドポイントに(VPCにIGW=インターネットの出入口が必要)</td></tr><tr><td>8リージョンのALBを単一ドメインで最小遅延</td><td>Route 53レイテンシールーティング(最小遅延のリージョンへ誘導)、GA、ACM(証明書管理。ALB用証明書)</td></tr></table><ul><li>GAのエンドポイントにはALBを追加でき、リージョン間フェイルオーバーも自動（静的エニーキャストIPのためDNSキャッシュ/TTL(キャッシュ保持時間)に依存しない）</li><li>ACM証明書はリージョン固有：複数リージョンのALBで同一ドメインを使うなら各リージョンで証明書を取得（CloudFront用のみus-east-1）</li></ul>"
+    }
+   ],
+   "ox": [
+    {
+     "id": "c04-ox-001",
+     "text": "UDPトラフィックを分散するには、ALBを選ぶ。",
+     "answer": false,
+     "explain": "ALBはHTTP/HTTPS系(L7)のみ。UDPは<b class=\"key\">NLB</b>(またはGWLB/Global Accelerator)で扱う。",
+     "sec": "ELBの4種類と選び方",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-002",
+     "text": "サードパーティ製ファイアウォールへ透過的に通信を流すにはGWLBを使う。",
+     "answer": true,
+     "explain": "GWLBはL3で<b class=\"key\">アプライアンス</b>へ透過転送する専用ELB。",
+     "sec": "ELBの4種類と選び方",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-003",
+     "text": "ALBのリスナールールでは、パスと送信元IPを組み合わせた条件を設定できる。",
+     "answer": true,
+     "explain": "ルールは複数条件のANDで評価でき、<b class=\"key\">送信元IP</b>(source-ip)条件も使える。",
+     "sec": "ALBのリスナーとルール",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-004",
+     "text": "ALBのターゲットグループにオンプレミスのIPアドレスは登録できない。",
+     "answer": false,
+     "explain": "ターゲット種別<b class=\"key\">IP</b>を選べば、DX/VPN経由で到達できるオンプレのサーバーを登録できる。",
+     "sec": "ALBのリスナーとルール",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-005",
+     "text": "ALBのリスナーは1つの証明書しか設定できない。",
+     "answer": false,
+     "explain": "追加証明書を登録でき、<b class=\"key\">SNI</b>でホスト名に合う証明書が選ばれる。",
+     "sec": "ALBのHTTPS終端と証明書",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-006",
+     "text": "Forward Secrecyを満たすには、ALBのセキュリティポリシーをFS対応のものにする。",
+     "answer": true,
+     "explain": "<b class=\"key\">Forward Secrecy</b>対応ポリシーは一時鍵を使う暗号スイートに限定する。",
+     "sec": "ALBのHTTPS終端と証明書",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-007",
+     "text": "ALB配下のWebサーバーでクライアントの実IPを得るには、X-Forwarded-Forヘッダーを参照する。",
+     "answer": true,
+     "explain": "ALBが付与する<b class=\"key\">X-Forwarded-For</b>に元のクライアントIPが入る。",
+     "sec": "クライアントIP・mTLS・gRPC",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-008",
+     "text": "ALBのmTLSでは、クライアント証明書の検証をALB自身が行える。",
+     "answer": true,
+     "explain": "<b class=\"key\">verify</b>モードでトラストストアに基づき検証する。",
+     "sec": "クライアントIP・mTLS・gRPC",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-009",
+     "text": "スロースタートは、正常なターゲットが1台もないTGへ最初に登録したターゲットにも適用される。",
+     "answer": false,
+     "explain": "既存の正常ターゲットが無い場合は<b class=\"key\">スロースタートにならない</b>。",
+     "sec": "スティッキーセッションとスロースタート",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-010",
+     "text": "スティッキーセッションはターゲットグループ単位で設定する。",
+     "answer": true,
+     "explain": "ルール(転送先)ごとのTGに属性として設定するため、<b class=\"key\">TG単位</b>で有効/無効を分けられる。",
+     "sec": "スティッキーセッションとスロースタート",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-011",
+     "text": "EKSのIngressからALBを自動作成するのは、AWS Load Balancer Controllerである。",
+     "answer": true,
+     "explain": "<b class=\"key\">AWS Load Balancer Controller</b>がIngress→ALB、Service→NLBを管理する。",
+     "sec": "ECS/EKSとの連携",
+     "lesson": "c04-l01"
+    },
+    {
+     "id": "c04-ox-012",
+     "text": "NLBはAZごとに静的IPアドレス(EIP)を持たせられる。",
+     "answer": true,
+     "explain": "NLBは各AZのサブネットに<b class=\"key\">静的IP</b>/EIPを割り当てられる。",
+     "sec": "NLBの基本",
+     "lesson": "c04-l02"
+    },
+    {
+     "id": "c04-ox-013",
+     "text": "NLBにはAWS WAFを関連付けられる。",
+     "answer": false,
+     "explain": "WAFの関連付け先はALB等のL7サービス。<b class=\"key\">NLBは非対応</b>。",
+     "sec": "NLBの基本",
+     "lesson": "c04-l02"
+    },
+    {
+     "id": "c04-ox-014",
+     "text": "NLBのTCPリスナーはTLSを復号せずターゲットへ通すため、エンドツーエンド暗号化に使える。",
+     "answer": true,
+     "explain": "<b class=\"key\">TCPリスナー</b>はパススルー。終端はEC2側で行う。",
+     "sec": "TLSリスナーとTCPパススルー",
+     "lesson": "c04-l02"
+    },
+    {
+     "id": "c04-ox-015",
+     "text": "オンプレのWebサーバーへ送信元IPを渡したい場合、IPターゲットではProxy Protocol v2を有効にする。",
+     "answer": true,
+     "explain": "IPターゲットでは送信元IPが保持されないため<b class=\"key\">Proxy Protocol v2</b>でヘッダー付与する。",
+     "sec": "ターゲットとクライアントIP保持",
+     "lesson": "c04-l02"
+    },
+    {
+     "id": "c04-ox-016",
+     "text": "NLBはオンプレのIPをターゲットとして登録できない。",
+     "answer": false,
+     "explain": "IPターゲットとして<b class=\"key\">DX/VPN越しのオンプレ</b>も登録できる。",
+     "sec": "ターゲットとクライアントIP保持",
+     "lesson": "c04-l02"
+    },
+    {
+     "id": "c04-ox-017",
+     "text": "NLBは、クロスゾーン負荷分散が既定で有効である。",
+     "answer": false,
+     "explain": "NLBは既定で<b class=\"key\">無効</b>。有効化するとAZ間通信料が発生する。",
+     "sec": "AZ有効化とクロスゾーン負荷分散",
+     "lesson": "c04-l02"
+    },
+    {
+     "id": "c04-ox-018",
+     "text": "新しいAZにターゲットを追加しても、NLBでそのAZを有効にしなければトラフィックは届かない。",
+     "answer": true,
+     "explain": "NLBは<b class=\"key\">有効化したAZ</b>のノードにだけ通信が届く。",
+     "sec": "AZ有効化とクロスゾーン負荷分散",
+     "lesson": "c04-l02"
+    },
+    {
+     "id": "c04-ox-019",
+     "text": "パスベースルーティングが必須ならNLBではなくALBを選ぶ。",
+     "answer": true,
+     "explain": "L7のルール条件を持つのは<b class=\"key\">ALB</b>のみ。",
+     "sec": "ALB・NLB・Global Acceleratorの選択",
+     "lesson": "c04-l02"
+    },
+    {
+     "id": "c04-ox-020",
+     "text": "GWLBとアプライアンス間の通信はGENEVEでカプセル化される。",
+     "answer": true,
+     "explain": "<b class=\"key\">GENEVE</b>(UDP 6081)でカプセル化して元のパケットを透過的に渡す。",
+     "sec": "GWLBの仕組み",
+     "lesson": "c04-l03"
+    },
+    {
+     "id": "c04-ox-021",
+     "text": "GWLBエンドポイントはルートテーブルのターゲットとして指定できる。",
+     "answer": true,
+     "explain": "GWLBEをルート宛先にすることでトラフィックを<b class=\"key\">GWLB経由</b>で検査へ流す。",
+     "sec": "GWLBの仕組み",
+     "lesson": "c04-l03"
+    },
+    {
+     "id": "c04-ox-022",
+     "text": "インターネットからの流入をGWLB経由で検査するには、IGWにエッジ関連付けしたルートテーブルで宛先をGWLBEへ向ける。",
+     "answer": true,
+     "explain": "<b class=\"key\">エッジ関連付け</b>RTで着信トラフィックをGWLBEへ誘導する。",
+     "sec": "ルーティング設計(インターネット出入口)",
+     "lesson": "c04-l03"
+    },
+    {
+     "id": "c04-ox-023",
+     "text": "別アカウントVPCのFWで検査させるには、FW側VPCのGWLBをエンドポイントサービスとして公開し、利用側にGWLBエンドポイントを作る。",
+     "answer": true,
+     "explain": "<b class=\"key\">エンドポイントサービス</b>＋GWLBEの組合せが標準構成。",
+     "sec": "クロスアカウント検査(エンドポイントサービス)",
+     "lesson": "c04-l03"
+    },
+    {
+     "id": "c04-ox-024",
+     "text": "GWLBのクロスゾーン負荷分散は既定で有効である。",
+     "answer": false,
+     "explain": "GWLBも既定は<b class=\"key\">無効</b>。耐障害性のため必要に応じ有効化する。",
+     "sec": "可用性・NAT・コスト",
+     "lesson": "c04-l03"
+    },
+    {
+     "id": "c04-ox-025",
+     "text": "FWアプライアンスのNICを分離してアプライアンス側でNATする構成は、GWLB＋追加NATを置くより費用を抑えやすい。",
+     "answer": true,
+     "explain": "<b class=\"key\">アプライアンスNAT</b>によりNAT GWの追加課金を避けられる。",
+     "sec": "可用性・NAT・コスト",
+     "lesson": "c04-l03"
+    },
+    {
+     "id": "c04-ox-026",
+     "text": "CloudFrontのオリジンにはALBを指定できる。",
+     "answer": true,
+     "explain": "ALBは<b class=\"key\">カスタムオリジン</b>として指定でき、動的コンテンツも配信できる。",
+     "sec": "CloudFrontの基本",
+     "lesson": "c04-l04"
+    },
+    {
+     "id": "c04-ox-027",
+     "text": "S3オリジンをCloudFront経由のみに制限するにはOAC(オリジンアクセスコントロール)を使う。",
+     "answer": true,
+     "explain": "<b class=\"key\">OAC</b>でバケットへの直接アクセスを防ぐ。",
+     "sec": "CloudFrontの基本",
+     "lesson": "c04-l04"
+    },
+    {
+     "id": "c04-ox-028",
+     "text": "CloudFrontで使う独自ドメインのACM証明書は、us-east-1リージョンで発行する。",
+     "answer": true,
+     "explain": "CloudFrontはグローバルサービスで、証明書は<b class=\"key\">us-east-1</b>のACMから参照する。",
+     "sec": "HTTPSと証明書",
+     "lesson": "c04-l04"
+    },
+    {
+     "id": "c04-ox-029",
+     "text": "CloudFront〜オリジン間の暗号化は、ビューアプロトコルポリシーで決まる。",
+     "answer": false,
+     "explain": "オリジン側は<b class=\"key\">オリジンプロトコルポリシー</b>で設定する。",
+     "sec": "HTTPSと証明書",
+     "lesson": "c04-l04"
+    },
+    {
+     "id": "c04-ox-030",
+     "text": "ALBへのアクセスをCloudFrontに限定するには、ALBのSGにCloudFrontのAWS管理プレフィックスリストを許可する。",
+     "answer": true,
+     "explain": "<b class=\"key\">マネージドプレフィックスリスト</b>はAWSが更新するため運用負荷が最小。",
+     "sec": "オリジン(ALB)をCloudFront経由のみにする",
+     "lesson": "c04-l04"
+    },
+    {
+     "id": "c04-ox-031",
+     "text": "フィールドレベル暗号化では、CloudFrontに登録した公開鍵でエッジにて指定フィールドを暗号化する。",
+     "answer": true,
+     "explain": "<b class=\"key\">公開鍵</b>で暗号化し、秘密鍵を持つバックエンドだけが復号できる。",
+     "sec": "エッジ関数・署名・フィールドレベル暗号化",
+     "lesson": "c04-l04"
+    },
+    {
+     "id": "c04-ox-032",
+     "text": "CloudFront Functionsは、オリジンリクエストのイベントでも実行できる。",
+     "answer": false,
+     "explain": "Functionsは<b class=\"key\">ビューアのリクエスト/レスポンス</b>のみ。オリジンイベントはLambda@Edge。",
+     "sec": "エッジ関数・署名・フィールドレベル暗号化",
+     "lesson": "c04-l04"
+    },
+    {
+     "id": "c04-ox-033",
+     "text": "CloudFrontのオリジングループは、ステータスコードなどを契機にセカンダリオリジンへ切り替えられる。",
+     "answer": true,
+     "explain": "<b class=\"key\">オリジングループ</b>でプライマリ失敗時に切り替わる。",
+     "sec": "オリジンの可用性とフェイルオーバー",
+     "lesson": "c04-l04"
+    },
+    {
+     "id": "c04-ox-034",
+     "text": "Global Acceleratorは、HTTPコンテンツをエッジにキャッシュして配信する。",
+     "answer": false,
+     "explain": "キャッシュは<b class=\"key\">CloudFront</b>の役割。GAは経路最適化と静的IP。",
+     "sec": "Global Acceleratorの概要",
+     "lesson": "c04-l05"
+    },
+    {
+     "id": "c04-ox-035",
+     "text": "Global AcceleratorはUDPアプリケーションも扱える。",
+     "answer": true,
+     "explain": "GAは<b class=\"key\">TCP/UDP</b>に対応する。",
+     "sec": "Global Acceleratorの概要",
+     "lesson": "c04-l05"
+    },
+    {
+     "id": "c04-ox-036",
+     "text": "トラフィックダイヤルは、リージョンのエンドポイントグループへ向かうトラフィック割合を制御する。",
+     "answer": true,
+     "explain": "<b class=\"key\">トラフィックダイヤル</b>はエンドポイントグループ単位の割合(0〜100%)。",
+     "sec": "構成要素とトラフィック制御",
+     "lesson": "c04-l05"
+    },
+    {
+     "id": "c04-ox-037",
+     "text": "DNS名を引けないIoTデバイスの接続先として、Global Acceleratorの静的IPを利用できる。",
+     "answer": true,
+     "explain": "GAの<b class=\"key\">固定IP</b>へ直接接続でき、背後のリージョンを変えてもIPは不変。",
+     "sec": "活用パターン",
+     "lesson": "c04-l05"
+    },
+    {
+     "id": "c04-ox-038",
+     "text": "別アカウントのALBは、Global Acceleratorのエンドポイントにできない。",
+     "answer": false,
+     "explain": "<b class=\"key\">クロスアカウント</b>のエンドポイント(アタッチメント)に対応している。",
+     "sec": "活用パターン",
+     "lesson": "c04-l05"
+    }
+   ],
+   "mc": [
+    {
+     "id": "c04-ct-001",
+     "chapter": "ALB",
+     "lead": "次の要件を満たす最も運用効率の高い構成を1つ選択してください。",
+     "body": "URLパスでマイクロサービスへ振り分け、HTTPS/TLSはロードバランサーで終端する。Webサーバー側でクライアントの実IPをログに残したい。",
+     "choices": [
+      "NLBのTLSリスナーを使い、ターゲットのセキュリティグループでIPを取得する",
+      "GWLBでパスを判定し、GWLBエンドポイントでTLSを終端する",
+      "NLBのTCPリスナーでパススルーし、URLをEC2で判定する",
+      "ALBのHTTPSリスナーとパスルールを使い、X-Forwarded-Forヘッダーで実IPを取得する"
+     ],
+     "answer": [
+      4
+     ],
+     "multi": 1,
+     "explain": "パス条件はL7のALBのみ。ALBはプロキシのため実IPはX-Forwarded-Forヘッダーで得る。NLB/GWLBはパスルールを持たない。",
+     "pages": "ALBのリスナーとルール／クライアントIP"
+    },
+    {
+     "id": "c04-ct-002",
+     "chapter": "ALB",
+     "lead": "ログイン済みのユーザーが、リクエストごとに再ログインを求められています。原因と対処として最も適切なものを選択してください。",
+     "body": "アプリは複数のEC2にALBで分散され、セッション情報は各インスタンスのメモリに保持されている。",
+     "choices": [
+      "ALBをNLBに置き換え、UDPリスナーを使用する",
+      "リスナーのセキュリティポリシーを変更する",
+      "ALBのターゲットグループでスティッキーセッション(アプリケーションCookie)を有効にする",
+      "ALBのクロスゾーン負荷分散を無効にする"
+     ],
+     "answer": [
+      3
+     ],
+     "multi": 1,
+     "explain": "セッションがターゲットローカルのため、同一ターゲットへ固定する必要がある。ALBはTGのスティッキーセッション(期間/アプリケーションCookie)で固定できる。",
+     "pages": "スティッキーセッション"
+    },
+    {
+     "id": "c04-ct-003",
+     "chapter": "ALB",
+     "lead": "新規ターゲットを追加してもスロースタートが機能しません。考えられる原因を1つ選択してください。",
+     "body": "ALBのターゲットグループにスロースタート(120秒)を設定した。ターゲットが0台の状態で最初の1台を登録した。",
+     "choices": [
+      "スロースタートはHTTPSリスナーでは動作しない",
+      "ターゲットグループに正常な既存ターゲットが存在しないため、スロースタートが適用されない",
+      "スロースタートはNLBでしか使えない",
+      "スロースタートの設定値は10秒以下でなければならない"
+     ],
+     "answer": [
+      2
+     ],
+     "multi": 1,
+     "explain": "既存の正常ターゲットが無い場合、新規登録ターゲットはスロースタートにならない。スロースタートは30〜900秒で、ALBのTGで利用する。",
+     "pages": "スロースタート"
+    },
+    {
+     "id": "c04-ct-004",
+     "chapter": "NLB",
+     "lead": "要件を満たす構成を1つ選択してください。",
+     "body": "クライアントからEC2(アプリの証明書を使用)まで、途中で復号せずに暗号化し、EC2はAuto Scalingで増減する。",
+     "choices": [
+      "NLBにTLSリスナーを設定しACM証明書で終端する",
+      "CloudFrontをALBの前段に置く",
+      "NLBにTCP:443リスナーを設定し、EC2側でTLSを終端する",
+      "ALBにHTTPSリスナーを設定しACM証明書で終端する"
+     ],
+     "answer": [
+      3
+     ],
+     "multi": 1,
+     "explain": "TCPリスナーはパススルーのため、復号なしでEC2へ到達。ALBやNLBのTLSリスナーはLBで終端するため要件を満たさない。",
+     "pages": "TLSリスナーとTCPパススルー"
+    },
+    {
+     "id": "c04-ct-005",
+     "chapter": "NLB",
+     "lead": "新しいAZにEC2を追加しましたが、トラフィックが届きません。原因として最も可能性が高いものを選択してください。",
+     "body": "NLBは2つのAZで運用中。ターゲットグループには新AZのインスタンスも登録済みでヘルスチェックも正常。",
+     "choices": [
+      "NLBにWAFが関連付けられていない",
+      "ターゲットグループのスティッキーが無効",
+      "NLBで新しいAZが有効化されていない",
+      "NLBはAZあたり1つしかターゲットを持てない"
+     ],
+     "answer": [
+      3
+     ],
+     "multi": 1,
+     "explain": "NLBは有効化したAZのノードにのみ通信が届く。ターゲット追加だけでなくAZの有効化が必要。",
+     "pages": "AZ有効化とクロスゾーン"
+    },
+    {
+     "id": "c04-ct-006",
+     "chapter": "GWLB",
+     "lead": "サードパーティFWで検査する構成として正しいものを選択してください。(2つ選択)",
+     "body": "インターネットからEC2への全流入を、既存のGWLB配下のFW群で検査したい。EC2を含むVPCにはIGWがある。",
+     "choices": [
+      "NLBをIGWの前段に追加する",
+      "SGでFWのIPを許可する",
+      "NACLでFWをターゲットに指定する",
+      "VPCにGWLBエンドポイントを作成する",
+      "IGWにエッジ関連付けしたルートテーブルで、ワークロードサブネット宛をGWLBエンドポイントへ向ける"
+     ],
+     "answer": [
+      4,
+      5
+     ],
+     "multi": 2,
+     "explain": "GWLBエンドポイントを作り、IGWのエッジルートテーブルとワークロードサブネットのルートテーブルでトラフィックを誘導する。SG/NACLは経路を変えない。",
+     "pages": "ルーティング設計(インターネット出入口)"
+    },
+    {
+     "id": "c04-ct-007",
+     "chapter": "GWLB",
+     "lead": "FW検査の可用性を高める方法を選択してください。(2つ選択)",
+     "body": "各AZにFWアプライアンスが1台ずつで、1台の障害で通信が途切れた。",
+     "choices": [
+      "アプライアンスのNICをなくす",
+      "GWLBのリスナーをTLSに変更する",
+      "GWLBのクロスゾーン負荷分散を有効にする",
+      "GWLBをALBに置き換える",
+      "AZごとにアプライアンスを追加する"
+     ],
+     "answer": [
+      3,
+      5
+     ],
+     "multi": 2,
+     "explain": "AZ内の冗長化とクロスゾーン有効化(既定は無効)で障害時も検査を維持できる。GWLBにTLSリスナーはなく、ALBでは透過検査できない。",
+     "pages": "可用性・NAT・コスト"
+    },
+    {
+     "id": "c04-ct-008",
+     "chapter": "CloudFront",
+     "lead": "ALBへの入口をCloudFrontのみに制限するのに最も運用効率が高い方法を選択してください。",
+     "body": "ALBはインターネット向けで、現在は0.0.0.0/0を許可している。",
+     "choices": [
+      "NACLでCloudFrontのIPを手動で許可する",
+      "ALBをNLBに替える",
+      "ALBのSGでCloudFrontのAWS管理プレフィックスリストのみを許可する",
+      "ALBのSGへCloudFrontの全IPを手動で追加する"
+     ],
+     "answer": [
+      3
+     ],
+     "multi": 1,
+     "explain": "AWS管理のCloudFrontプレフィックスリストを参照すれば、IPレンジの更新に自動追従する。手動列挙は追従漏れとルール上限の問題がある。",
+     "pages": "オリジン(ALB)をCloudFront経由のみにする"
+    },
+    {
+     "id": "c04-ct-009",
+     "chapter": "CloudFront",
+     "lead": "クレジットカード番号をエッジで暗号化し、特定のバックエンドだけが復号できるようにする構成を選択してください。(2つ選択)",
+     "body": "CloudFront+ALB構成。ALBはHTTPSで公開。",
+     "choices": [
+      "CloudFrontに暗号化用の公開鍵を登録する",
+      "ALBのセキュリティポリシーを変更する",
+      "CloudFront Functionsで秘密鍵を保持する",
+      "フィールドレベル暗号化の設定を作成し、対象フィールドを指定する",
+      "NLBのTLSリスナーを追加する"
+     ],
+     "answer": [
+      1,
+      4
+     ],
+     "multi": 2,
+     "explain": "公開鍵登録とフィールドレベル暗号化設定により、エッジで暗号化し秘密鍵を持つ後段のみ復号可能。",
+     "pages": "フィールドレベル暗号化"
+    },
+    {
+     "id": "c04-ct-010",
+     "chapter": "Global Accelerator",
+     "lead": "要件を満たす構成を1つ選択してください。",
+     "body": "独自のTCP/UDPアプリを世界中のユーザーに低遅延で提供し、新リージョンへの展開時に受信割合を段階的に増やしたい。",
+     "choices": [
+      "Route 53のジオロケーションルーティングのみを使う",
+      "ALBの重み付けTGを使う",
+      "Global Acceleratorのエンドポイントグループのトラフィックダイヤルを調整する",
+      "CloudFrontのキャッシュ動作でUDPを配信する"
+     ],
+     "answer": [
+      3
+     ],
+     "multi": 1,
+     "explain": "GAはTCP/UDPで静的IP・低遅延を提供し、トラフィックダイヤルでリージョンごとの受信割合を制御する。CloudFront/ALBはUDP非対応。",
+     "pages": "構成要素とトラフィック制御"
+    }
+   ]
+  },
+  {
+   "no": 5,
+   "title": "ネットワークセキュリティ",
+   "headingCount": 3,
+   "basePages": 14,
+   "lessons": [
+    {
+     "id": "c05-l01",
+     "title": "Security GroupとNACL",
+     "sections": [
+      "Security Group",
+      "NACL",
+      "比較と最小権限",
+      "ホスト層の保護"
+     ],
+     "pages": [
+      {
+       "id": "c05-l01-p01",
+       "title": "Security Group",
+       "cont": false,
+       "html": "<ul><li><b class=\"key\">ENI(インスタンス)単位</b>のステートフルFW(接続状態を覚え、戻り通信を自動許可)</li><li><b class=\"key\">許可ルールのみ</b>(拒否ルールは書けない)。ルールに一致しなければ暗黙の拒否(明示的に許可しない通信は拒否)</li><li>戻り通信は自動で許可(コネクショントラッキング=接続状態の記録)</li><li>送信元/宛先に<b class=\"key\">別のSG</b>やプレフィックスリストを指定できる</li><li>1つのENIに複数SGを関連付け、許可は和集合</li></ul><table><tr><th>指定方法</th><th>例</th></tr><tr><td>CIDR(IP範囲の表記)</td><td>10.0.0.0/16</td></tr><tr><td>SG参照</td><td>アプリ層SGからのみDB許可</td></tr><tr><td><b class=\"key\">プレフィックスリスト</b>(CIDRの名前付き一覧)</td><td>AWS管理(CloudFront、S3等)/カスタム</td></tr></table>",
+       "oxIds": [
+        "c05-ox-001",
+        "c05-ox-002"
+       ]
+      },
+      {
+       "id": "c05-l01-p02",
+       "title": "ネットワークACL(NACL)",
+       "cont": false,
+       "html": "<ul><li><b class=\"key\">サブネット単位</b>の<b class=\"key\">ステートレス</b>FW(戻り通信にも別途ルールが必要)。インバウンド/アウトバウンドを個別に定義</li><li>ルール番号の小さい順に評価し、最初に一致したもので決定(最後は * で暗黙拒否)</li><li><b class=\"key\">許可/拒否</b>の両方を記述できる</li><li>1サブネットに関連付けられるNACLは1つ</li><li>既定のNACLは全許可、カスタムNACLは作成直後は全拒否</li></ul><table><tr><th>ケース</th><th>必要な設定</th></tr><tr><td>インバウンドTCP 80を許可</td><td>アウトバウンドに<b class=\"key\">エフェメラルポート(1024-65535)</b>(クライアントが一時利用するポート)の許可</td></tr><tr><td>オンプレから届くが戻らない</td><td>サブネットからオンプレ向けのアウトバウンド許可を確認(VPCフローログ=通信記録のREJECTで特定)</td></tr></table>",
+       "oxIds": [
+        "c05-ox-003",
+        "c05-ox-004"
+       ]
+      },
+      {
+       "id": "c05-l01-p03",
+       "title": "SGとNACLの比較・最小権限",
+       "cont": false,
+       "html": "<table><tr><th>項目</th><th>Security Group</th><th>NACL</th></tr><tr><td>適用単位</td><td>ENI</td><td>サブネット</td></tr><tr><td>状態</td><td>ステートフル</td><td><b class=\"key\">ステートレス</b></td></tr><tr><td>ルール種類</td><td>許可のみ</td><td><b class=\"key\">許可＋拒否</b></td></tr><tr><td>評価</td><td>全ルール評価</td><td>番号順・最初の一致</td></tr><tr><td>主な用途</td><td>基本防御</td><td>特定IPの明示ブロック、サブネット境界</td></tr></table><ul><li>インターフェイスエンドポイント(AWSサービスへVPC内から接続する入口)の共有SG：インバウンドを<b class=\"key\">VPC内からのHTTPS(443)</b>など必要最小限(最小権限)に絞る</li><li>S3のIP範囲JSON(AWS公開のIP一覧)手動指定は変更でタイムアウト → <b class=\"key\">S3のマネージドプレフィックスリスト</b>をSGの送信ルールに指定すれば自動追従</li><li>特定IPのブロック要件はNACLのDenyか、WAF/Network Firewall(VPC向けマネージドFW、後述)</li></ul>",
+       "oxIds": [
+        "c05-ox-005"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/VPCNetworkAccessControlList>\n!include <awslib/NetworkingContentDelivery/VPCEndpoints>\n!include <awslib/Compute/EC2Instance>\nleft to right direction\nVPCNetworkAccessControlList(nacl,\"NACL\",\"サブネット境界(ステートレス)\")\nEC2Instance(ec2,\"EC2\",\"SG: ステートフル\")\nVPCEndpoints(ep,\"インターフェイスEP\",\"SG: 443のみ許可\")\nnacl --> ec2 : 許可/拒否\nec2 --> ep : HTTPS 443\n@enduml"
+      },
+      {
+       "id": "c05-l01-p04",
+       "title": "ホスト層の保護(IMDS・Session Manager)",
+       "cont": false,
+       "html": "<table><tr><th>項目</th><th>要点</th></tr><tr><td>IMDS(EC2が自身のメタデータを取得するサービス)</td><td><b class=\"key\">169.254.169.254</b>宛TCP 80。ホストFWで送信全遮断でも、このアドレス宛の送信は例外許可が必要</td></tr><tr><td>IMDSv2</td><td>トークン(PUT)を使う方式。SSRF(サーバーに内部へ不正リクエストさせる攻撃)対策として推奨</td></tr><tr><td><b class=\"key\">Session Manager</b></td><td>SSM Agent(Systems Managerの常駐ソフト)＋IAMで、SSH/RDP(リモート接続)ポート開放・踏み台(中継サーバー)なしにLinux/Windowsへ接続</td></tr><tr><td>プライベートサブネット</td><td>VPCエンドポイント(ssm、ssmmessages、ec2messages)を用意</td></tr></table><ul><li>ロールベース制御＋操作ログ(S3/CloudWatch Logs)で<b class=\"key\">保守負荷を最小化</b></li><li>インバウンド22/3389を閉じられる</li><li>IPv6のIMDSエンドポイント<code>fd00:ec2::254</code>は有効化した場合のみ（Nitro=AWSの最新世代仮想化基盤かつ IPv6対応サブネット）。ホストFWの例外許可もIPv4/IPv6で別々に必要</li></ul>",
+       "oxIds": [
+        "c05-ox-006"
+       ]
+      }
+     ],
+     "html": "<ul><li><b class=\"key\">ENI(インスタンス)単位</b>のステートフルFW(接続状態を覚え、戻り通信を自動許可)</li><li><b class=\"key\">許可ルールのみ</b>(拒否ルールは書けない)。ルールに一致しなければ暗黙の拒否(明示的に許可しない通信は拒否)</li><li>戻り通信は自動で許可(コネクショントラッキング=接続状態の記録)</li><li>送信元/宛先に<b class=\"key\">別のSG</b>やプレフィックスリストを指定できる</li><li>1つのENIに複数SGを関連付け、許可は和集合</li></ul><table><tr><th>指定方法</th><th>例</th></tr><tr><td>CIDR(IP範囲の表記)</td><td>10.0.0.0/16</td></tr><tr><td>SG参照</td><td>アプリ層SGからのみDB許可</td></tr><tr><td><b class=\"key\">プレフィックスリスト</b>(CIDRの名前付き一覧)</td><td>AWS管理(CloudFront、S3等)/カスタム</td></tr></table><ul><li><b class=\"key\">サブネット単位</b>の<b class=\"key\">ステートレス</b>FW(戻り通信にも別途ルールが必要)。インバウンド/アウトバウンドを個別に定義</li><li>ルール番号の小さい順に評価し、最初に一致したもので決定(最後は * で暗黙拒否)</li><li><b class=\"key\">許可/拒否</b>の両方を記述できる</li><li>1サブネットに関連付けられるNACLは1つ</li><li>既定のNACLは全許可、カスタムNACLは作成直後は全拒否</li></ul><table><tr><th>ケース</th><th>必要な設定</th></tr><tr><td>インバウンドTCP 80を許可</td><td>アウトバウンドに<b class=\"key\">エフェメラルポート(1024-65535)</b>(クライアントが一時利用するポート)の許可</td></tr><tr><td>オンプレから届くが戻らない</td><td>サブネットからオンプレ向けのアウトバウンド許可を確認(VPCフローログ=通信記録のREJECTで特定)</td></tr></table><table><tr><th>項目</th><th>Security Group</th><th>NACL</th></tr><tr><td>適用単位</td><td>ENI</td><td>サブネット</td></tr><tr><td>状態</td><td>ステートフル</td><td><b class=\"key\">ステートレス</b></td></tr><tr><td>ルール種類</td><td>許可のみ</td><td><b class=\"key\">許可＋拒否</b></td></tr><tr><td>評価</td><td>全ルール評価</td><td>番号順・最初の一致</td></tr><tr><td>主な用途</td><td>基本防御</td><td>特定IPの明示ブロック、サブネット境界</td></tr></table><ul><li>インターフェイスエンドポイント(AWSサービスへVPC内から接続する入口)の共有SG：インバウンドを<b class=\"key\">VPC内からのHTTPS(443)</b>など必要最小限(最小権限)に絞る</li><li>S3のIP範囲JSON(AWS公開のIP一覧)手動指定は変更でタイムアウト → <b class=\"key\">S3のマネージドプレフィックスリスト</b>をSGの送信ルールに指定すれば自動追従</li><li>特定IPのブロック要件はNACLのDenyか、WAF/Network Firewall(VPC向けマネージドFW、後述)</li></ul><table><tr><th>項目</th><th>要点</th></tr><tr><td>IMDS(EC2が自身のメタデータを取得するサービス)</td><td><b class=\"key\">169.254.169.254</b>宛TCP 80。ホストFWで送信全遮断でも、このアドレス宛の送信は例外許可が必要</td></tr><tr><td>IMDSv2</td><td>トークン(PUT)を使う方式。SSRF(サーバーに内部へ不正リクエストさせる攻撃)対策として推奨</td></tr><tr><td><b class=\"key\">Session Manager</b></td><td>SSM Agent(Systems Managerの常駐ソフト)＋IAMで、SSH/RDP(リモート接続)ポート開放・踏み台(中継サーバー)なしにLinux/Windowsへ接続</td></tr><tr><td>プライベートサブネット</td><td>VPCエンドポイント(ssm、ssmmessages、ec2messages)を用意</td></tr></table><ul><li>ロールベース制御＋操作ログ(S3/CloudWatch Logs)で<b class=\"key\">保守負荷を最小化</b></li><li>インバウンド22/3389を閉じられる</li><li>IPv6のIMDSエンドポイント<code>fd00:ec2::254</code>は有効化した場合のみ（Nitro=AWSの最新世代仮想化基盤かつ IPv6対応サブネット）。ホストFWの例外許可もIPv4/IPv6で別々に必要</li></ul>"
+    },
+    {
+     "id": "c05-l02",
+     "title": "AWS Network Firewall",
+     "sections": [
+      "構成要素",
+      "ルールエンジン",
+      "分散型",
+      "集中型",
+      "ログ・共有"
+     ],
+     "pages": [
+      {
+       "id": "c05-l02-p01",
+       "title": "Network Firewallの構成要素",
+       "cont": false,
+       "html": "<ul><li>VPC向けのマネージド<b class=\"key\">ステートフル/ステートレス</b>FW・IPS(IPS=不正通信の検知・遮断。Suricata=OSSのIPSエンジン)</li><li><b class=\"key\">ファイアウォールエンドポイント</b>(専用サブネットに配置)を経由させて検査</li><li>構成：ファイアウォール → <b class=\"key\">ファイアウォールポリシー</b> → ルールグループ</li><li>自動スケール、AZ単位でエンドポイントを置く</li><li>ドメインフィルタ(許可/拒否リスト)・Suricataルール・TLS検査(暗号通信を復号して確認)に対応</li></ul><table><tr><th>要素</th><th>役割</th></tr><tr><td>ファイアウォール</td><td>VPC＋サブネット(AZ)に配置</td></tr><tr><td>ポリシー</td><td>エンジンの順序・既定アクションなどを束ねる</td></tr><tr><td>ルールグループ</td><td>ステートレス/ステートフルの再利用単位</td></tr></table>",
+       "oxIds": [
+        "c05-ox-007"
+       ]
+      },
+      {
+       "id": "c05-l02-p02",
+       "title": "ステートレスとステートフル",
+       "cont": false,
+       "html": "<table><tr><th>エンジン</th><th>評価</th><th>アクション</th></tr><tr><td><b class=\"key\">ステートレス</b></td><td>パケット単位・5タプル(送信元/宛先のIP・ポートとプロトコル)、先に評価</td><td>Pass/Drop/<b class=\"key\">ステートフルへ転送</b></td></tr><tr><td><b class=\"key\">ステートフル</b></td><td>接続状態・ドメイン・Suricata</td><td>Pass/Drop/Alert(許可/破棄/通知)</td></tr></table><ul><li>ポリシーで「ステートレス既定アクション」と、ステートフルのルール評価順序(デフォルト順/<b class=\"key\">厳密順序</b>)を指定</li><li>HTTPS SNI(接続先ホスト名)/HTTPホストによる<b class=\"key\">ドメインリスト</b>で送信フィルタリングができる</li><li>HOME_NET変数が内部とみなすCIDRを決める(既定は配置VPCのCIDR)</li></ul>",
+       "oxIds": [
+        "c05-ox-008"
+       ]
+      },
+      {
+       "id": "c05-l02-p03",
+       "title": "分散型デプロイ(各VPCに配置)",
+       "cont": false,
+       "html": "<ul><li>各VPCにファイアウォール用サブネットを作り、そこへエンドポイントを置く</li><li><b class=\"key\">ルートテーブルをFWエンドポイント経由</b>に更新(再構築不要)</li><li>VPC数が少なく固定、ピアリング(VPC間の直接接続)構成のままIPS(不正通信の検知・遮断)を追加したい場合に適する</li><li>プライベートEC2の送信フィルタ：NAT GW(IP変換で外へ出す出口)の出力をFWエンドポイントへ → IGW</li></ul><table><tr><th>経路</th><th>ルート</th></tr><tr><td>ワークロード→NAT</td><td>NATサブネットへ(プライベートRT: 0.0.0.0/0→NAT GW)</td></tr><tr><td>NAT→インターネット</td><td>NATサブネットRT: 0.0.0.0/0 → <b class=\"key\">FWエンドポイント</b></td></tr><tr><td>FW→IGW</td><td>FWサブネットRT: 0.0.0.0/0 → <b class=\"key\">IGW</b></td></tr><tr><td>戻り(IGW着信)</td><td>IGWエッジRTでNAT宛をFWエンドポイントへ</td></tr></table><p>各エンドポイントはAZ単位。AZ障害を考え、AZごとに配置する。</p>",
+       "oxIds": [
+        "c05-ox-009"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/VPCNATGateway>\n!include <awslib/SecurityIdentityCompliance/NetworkFirewall>\n!include <awslib/NetworkingContentDelivery/VPCInternetGateway>\n!include <awslib/Compute/EC2Instance>\n!include <awslib/General/Internet>\nleft to right direction\nEC2Instance(ec2,\"プライベートEC2\",\"\")\nVPCNATGateway(nat,\"NAT GW\",\"パブリックサブネット\")\nNetworkFirewall(fw,\"FWエンドポイント\",\"FWサブネット\")\nVPCInternetGateway(igw,\"IGW\",\"\")\nInternet(i,\"インターネット\",\"\")\nec2 --> nat\nnat --> fw : 0.0.0.0/0\nfw --> igw : 0.0.0.0/0\nigw --> i\n@enduml"
+      },
+      {
+       "id": "c05-l02-p04",
+       "title": "集中型デプロイ(TGW＋検査VPC)",
+       "cont": false,
+       "html": "<ul><li>TGW(VPC同士を束ねるハブ)の先に<b class=\"key\">検査VPC</b>(FWを集約したVPC)を置き、全VPC間・境界通信を集約検査</li><li>検査VPCの<b class=\"key\">全AZ</b>にファイアウォールエンドポイントを置く</li><li>TGWの検査VPCアタッチメントで<b class=\"key\">アプライアンスモード</b>を有効にし、往復を同一AZに固定</li><li>TGWルートテーブルを<b class=\"key\">2つ</b>に分ける(スポーク=各業務VPC。スポーク用: 0.0.0.0/0→検査VPC、検査用: 各スポークへ伝播)</li><li>HOME_NETに<b class=\"key\">自社CIDR</b>(全スポーク)を設定して内部通信を正しく判定</li><li>中央ログで全通信のDPI(パケット中身まで見る検査)を記録</li></ul><table><tr><th>TGW RT</th><th>関連付け</th><th>経路</th></tr><tr><td>スポークRT</td><td>スポークVPC</td><td>0.0.0.0/0 → 検査VPC</td></tr><tr><td>検査RT</td><td>検査VPC</td><td>各スポークCIDR(伝播)</td></tr></table>",
+       "oxIds": [
+        "c05-ox-010",
+        "c05-ox-011"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/NetworkingContentDelivery/VirtualPrivateCloud>\n!include <awslib/NetworkingContentDelivery/TransitGateway>\n!include <awslib/SecurityIdentityCompliance/NetworkFirewall>\n!include <awslib/NetworkingContentDelivery/VPCInternetGateway>\nleft to right direction\nVirtualPrivateCloud(a,\"スポークVPC A\",\"\")\nVirtualPrivateCloud(b,\"スポークVPC B\",\"\")\nTransitGateway(tgw,\"Transit Gateway\",\"スポークRT/検査RT\")\nNetworkFirewall(fw,\"検査VPC FWエンドポイント\",\"全AZ・アプライアンスモード\")\nVPCInternetGateway(igw,\"IGW\",\"\")\na --> tgw\nb --> tgw\ntgw --> fw : 0.0.0.0/0\nfw --> tgw : 検査後\nfw --> igw\n@enduml"
+      },
+      {
+       "id": "c05-l02-p05",
+       "title": "ログ・共有・ルール管理",
+       "cont": false,
+       "html": "<table><tr><th>項目</th><th>要点</th></tr><tr><td>ログ種別</td><td><b class=\"key\">アラートログ</b>・<b class=\"key\">フローログ</b>・TLSログ(ステートフルエンジン分)</td></tr><tr><td>送信先</td><td>S3、CloudWatch Logs(ログ監視)、Data Firehose(ストリーム配信)</td></tr><tr><td>ポリシー共有</td><td><b class=\"key\">AWS RAM</b>(Resource Access Manager=リソースを他アカウントへ共有)でOrganization(複数アカウントの管理組織)内の他アカウントへポリシー/ルールグループを共有</td></tr><tr><td>可変IPの追従</td><td>VPCの<b class=\"key\">プレフィックスリスト</b>をルールグループから参照</td></tr></table><ul><li>50アカウントで共通のWebフィルタ：管理アカウントで一元作成しRAMで共有し、ポリシー数を最小化</li><li>Auto Scaling(負荷で台数が増減)で変動するIPはプレフィックスリスト参照で保守不要</li><li>DROP/ALERT詳細と全フローはログ設定で確認。ステートレスエンジンは個別のログ送信先を持たない(カスタムアクションのメトリクスで把握)</li></ul>",
+       "oxIds": [
+        "c05-ox-012",
+        "c05-ox-013"
+       ]
+      }
+     ],
+     "html": "<ul><li>VPC向けのマネージド<b class=\"key\">ステートフル/ステートレス</b>FW・IPS(IPS=不正通信の検知・遮断。Suricata=OSSのIPSエンジン)</li><li><b class=\"key\">ファイアウォールエンドポイント</b>(専用サブネットに配置)を経由させて検査</li><li>構成：ファイアウォール → <b class=\"key\">ファイアウォールポリシー</b> → ルールグループ</li><li>自動スケール、AZ単位でエンドポイントを置く</li><li>ドメインフィルタ(許可/拒否リスト)・Suricataルール・TLS検査(暗号通信を復号して確認)に対応</li></ul><table><tr><th>要素</th><th>役割</th></tr><tr><td>ファイアウォール</td><td>VPC＋サブネット(AZ)に配置</td></tr><tr><td>ポリシー</td><td>エンジンの順序・既定アクションなどを束ねる</td></tr><tr><td>ルールグループ</td><td>ステートレス/ステートフルの再利用単位</td></tr></table><table><tr><th>エンジン</th><th>評価</th><th>アクション</th></tr><tr><td><b class=\"key\">ステートレス</b></td><td>パケット単位・5タプル(送信元/宛先のIP・ポートとプロトコル)、先に評価</td><td>Pass/Drop/<b class=\"key\">ステートフルへ転送</b></td></tr><tr><td><b class=\"key\">ステートフル</b></td><td>接続状態・ドメイン・Suricata</td><td>Pass/Drop/Alert(許可/破棄/通知)</td></tr></table><ul><li>ポリシーで「ステートレス既定アクション」と、ステートフルのルール評価順序(デフォルト順/<b class=\"key\">厳密順序</b>)を指定</li><li>HTTPS SNI(接続先ホスト名)/HTTPホストによる<b class=\"key\">ドメインリスト</b>で送信フィルタリングができる</li><li>HOME_NET変数が内部とみなすCIDRを決める(既定は配置VPCのCIDR)</li></ul><ul><li>各VPCにファイアウォール用サブネットを作り、そこへエンドポイントを置く</li><li><b class=\"key\">ルートテーブルをFWエンドポイント経由</b>に更新(再構築不要)</li><li>VPC数が少なく固定、ピアリング(VPC間の直接接続)構成のままIPS(不正通信の検知・遮断)を追加したい場合に適する</li><li>プライベートEC2の送信フィルタ：NAT GW(IP変換で外へ出す出口)の出力をFWエンドポイントへ → IGW</li></ul><table><tr><th>経路</th><th>ルート</th></tr><tr><td>ワークロード→NAT</td><td>NATサブネットへ(プライベートRT: 0.0.0.0/0→NAT GW)</td></tr><tr><td>NAT→インターネット</td><td>NATサブネットRT: 0.0.0.0/0 → <b class=\"key\">FWエンドポイント</b></td></tr><tr><td>FW→IGW</td><td>FWサブネットRT: 0.0.0.0/0 → <b class=\"key\">IGW</b></td></tr><tr><td>戻り(IGW着信)</td><td>IGWエッジRTでNAT宛をFWエンドポイントへ</td></tr></table><p>各エンドポイントはAZ単位。AZ障害を考え、AZごとに配置する。</p><ul><li>TGW(VPC同士を束ねるハブ)の先に<b class=\"key\">検査VPC</b>(FWを集約したVPC)を置き、全VPC間・境界通信を集約検査</li><li>検査VPCの<b class=\"key\">全AZ</b>にファイアウォールエンドポイントを置く</li><li>TGWの検査VPCアタッチメントで<b class=\"key\">アプライアンスモード</b>を有効にし、往復を同一AZに固定</li><li>TGWルートテーブルを<b class=\"key\">2つ</b>に分ける(スポーク=各業務VPC。スポーク用: 0.0.0.0/0→検査VPC、検査用: 各スポークへ伝播)</li><li>HOME_NETに<b class=\"key\">自社CIDR</b>(全スポーク)を設定して内部通信を正しく判定</li><li>中央ログで全通信のDPI(パケット中身まで見る検査)を記録</li></ul><table><tr><th>TGW RT</th><th>関連付け</th><th>経路</th></tr><tr><td>スポークRT</td><td>スポークVPC</td><td>0.0.0.0/0 → 検査VPC</td></tr><tr><td>検査RT</td><td>検査VPC</td><td>各スポークCIDR(伝播)</td></tr></table><table><tr><th>項目</th><th>要点</th></tr><tr><td>ログ種別</td><td><b class=\"key\">アラートログ</b>・<b class=\"key\">フローログ</b>・TLSログ(ステートフルエンジン分)</td></tr><tr><td>送信先</td><td>S3、CloudWatch Logs(ログ監視)、Data Firehose(ストリーム配信)</td></tr><tr><td>ポリシー共有</td><td><b class=\"key\">AWS RAM</b>(Resource Access Manager=リソースを他アカウントへ共有)でOrganization(複数アカウントの管理組織)内の他アカウントへポリシー/ルールグループを共有</td></tr><tr><td>可変IPの追従</td><td>VPCの<b class=\"key\">プレフィックスリスト</b>をルールグループから参照</td></tr></table><ul><li>50アカウントで共通のWebフィルタ：管理アカウントで一元作成しRAMで共有し、ポリシー数を最小化</li><li>Auto Scaling(負荷で台数が増減)で変動するIPはプレフィックスリスト参照で保守不要</li><li>DROP/ALERT詳細と全フローはログ設定で確認。ステートレスエンジンは個別のログ送信先を持たない(カスタムアクションのメトリクスで把握)</li></ul>"
+    },
+    {
+     "id": "c05-l03",
+     "title": "WAF・Shield・Firewall Manager・DNS Firewall",
+     "sections": [
+      "WAF",
+      "WAFログ",
+      "Shield",
+      "Firewall Manager",
+      "DNS Firewall"
+     ],
+     "pages": [
+      {
+       "id": "c05-l03-p01",
+       "title": "AWS WAF",
+       "cont": false,
+       "html": "<ul><li>L7のWebアプリケーションFW。<b class=\"key\">Web ACL</b>(WAFの設定単位)にルール/ルールグループ(ルール集)を定義</li><li>SQLi(不正SQLの注入)・XSS(不正スクリプトの埋込)・IPレート制限(同一IPの大量要求を抑制)・Bot制御・<b class=\"key\">マネージドルールグループ</b>(提供元が更新する既製ルール集)</li><li>アクション：Allow/Block/<b class=\"key\">Count</b>(記録のみ)/CAPTCHA(人間確認)/Challenge</li></ul><table><tr><th>関連付け対象</th><th>可否</th></tr><tr><td>CloudFront(Web ACLはus-east-1)</td><td>可</td></tr><tr><td><b class=\"key\">ALB</b></td><td>可</td></tr><tr><td>API Gateway(REST。API公開サービス)、AppSync(GraphQL API)、Cognito(認証)等</td><td>可</td></tr><tr><td><b class=\"key\">NLB</b></td><td><b class=\"trap\">ひっかけ</b>：不可</td></tr></table><ul><li>SQLi対策の基本：SQLiルールを含むWeb ACLを作成しALBに関連付け</li><li>WAFを使いつつ全区間暗号化：ALBでTLS終端→ターゲットへ再暗号化(WAFはALBで検査するため)</li></ul>",
+       "oxIds": [
+        "c05-ox-014",
+        "c05-ox-015"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/General/Users>\n!include <awslib/SecurityIdentityCompliance/WAF>\n!include <awslib/NetworkingContentDelivery/ElasticLoadBalancingApplicationLoadBalancer>\n!include <awslib/Compute/EC2Instance>\nleft to right direction\nUsers(u,\"クライアント\",\"\")\nElasticLoadBalancingApplicationLoadBalancer(alb,\"ALB\",\"TLS終端→再暗号化\")\nWAF(w,\"AWS WAF\",\"SQLi等のWeb ACL\")\nEC2Instance(ec2,\"EC2\",\"HTTPS\")\nu --> alb : HTTPS\nw ..> alb : 関連付け\nalb --> ec2 : HTTPS\n@enduml"
+      },
+      {
+       "id": "c05-l03-p02",
+       "title": "WAFログと分析",
+       "cont": false,
+       "html": "<table><tr><th>送信先</th><th>リソース名の制約</th><th>分析</th></tr><tr><td>S3</td><td>バケット名が <b class=\"key\">aws-waf-logs-</b> で始まる</td><td><b class=\"key\">Athena</b>(S3上のデータをSQLで検索)で分析</td></tr><tr><td>CloudWatch Logs</td><td>ロググループ名 aws-waf-logs-*</td><td>Logs Insights(ログ検索機能)</td></tr><tr><td>Data Firehose</td><td>ストリーム名 aws-waf-logs-*</td><td>OpenSearch(検索・可視化基盤)等へ</td></tr></table><ul><li>CloudFrontに付けたWAFの検知(ブロック・Count)を分析するなら、<b class=\"key\">WAFのログ設定</b>を有効化し、S3出力＋Athena</li><li>ALBアクセスログには<b class=\"key\">WAFのルールID等は含まれず</b>、WAF評価の詳細は不足する</li><li>サンプリング済みリクエストはコンソールで短期間のみ確認可</li></ul>",
+       "oxIds": [
+        "c05-ox-016"
+       ]
+      },
+      {
+       "id": "c05-l03-p03",
+       "title": "AWS Shield",
+       "cont": false,
+       "html": "<p>AWS Shield=DDoS攻撃(大量通信でサービスを止める攻撃)を防ぐサービス。</p><table><tr><th>項目</th><th>Standard</th><th>Advanced</th></tr><tr><td>料金</td><td><b class=\"key\">無料</b>・自動</td><td><b class=\"key\">有料</b>(月額＋データ転送、1年契約)</td></tr><tr><td>対象攻撃</td><td>L3/L4の一般的DDoS</td><td>大規模L3/4/7、高度な検知</td></tr><tr><td>対象リソース</td><td>全AWS顧客</td><td>CloudFront、Route 53、Global Accelerator、ALB/NLB、EIP</td></tr><tr><td>追加機能</td><td>-</td><td><b class=\"key\">SRT</b>(AWSの攻撃対応専門チーム)支援、<b class=\"key\">費用保護</b>(攻撃で増えた利用料の還付)、WAF追加費用なしのアプリ層緩和</td></tr></table><ul><li>医療等で「転送中暗号化＋クラウド内検査＋DDoS対策(費用保護含む)」：MACsec(専用線のL2暗号化)対応のDX(Direct Connect)＋GWLB＋第三者FW＋<b class=\"key\">Shield Advanced</b></li><li>L7のDDoSにはShield Advanced＋WAF</li></ul>",
+       "oxIds": [
+        "c05-ox-017",
+        "c05-ox-018"
+       ]
+      },
+      {
+       "id": "c05-l03-p04",
+       "title": "AWS Firewall Manager",
+       "cont": false,
+       "html": "<ul><li>Firewall Manager=Organizations(複数アカウントの管理組織)全体のFW設定を<b class=\"key\">一元管理・自動適用</b>。新規アカウント/リソースにも自動展開</li><li>ポリシー種別：WAF、Shield Advanced、<b class=\"key\">Security Group(共通/監査/使用状況)</b>、Network Firewall、DNS Firewall、NACL</li></ul><table><tr><th>前提(50超アカウント等)</th><th>内容</th></tr><tr><td>AWS Organizations</td><td>全機能有効の組織にアカウントを参加</td></tr><tr><td><b class=\"key\">Firewall Manager管理者</b></td><td>管理アカウント(組織の親アカウント)が指定</td></tr><tr><td><b class=\"key\">AWS Config</b>(設定変更の記録・評価)</td><td>全アカウント・全対象リージョンで有効化</td></tr></table><ul><li>チームの自律性を保ちつつ、SGの過剰許可(0.0.0.0/0等)を<b class=\"key\">監査ポリシー</b>(ルール逸脱の検出)で検出・修復</li><li>NFW(Network Firewall)とWAFのポリシーも1か所で集中管理 → 運用効率が最も高い</li></ul>",
+       "oxIds": [
+        "c05-ox-019",
+        "c05-ox-020"
+       ]
+      },
+      {
+       "id": "c05-l03-p05",
+       "title": "Route 53 Resolver DNS Firewall",
+       "cont": false,
+       "html": "<ul><li>VPCからの<b class=\"key\">DNSクエリ</b>(ドメイン名のIP問い合わせ)をフィルタ(Route 53 Resolver=VPCのDNSリゾルバ経由が対象)</li><li>ドメインリスト：<b class=\"key\">マネージドドメインリスト</b>(マルウェア、ボットネットC&C(ボットネット=乗っ取られた端末網、C&C=その指令サーバー)、AWS脅威リスト)とカスタム</li><li>アクション：ALLOW/ALERT/BLOCK(NODATA=該当なし応答・NXDOMAIN=存在しない応答・OVERRIDE=指定値へ差替)</li></ul><table><tr><th>設定</th><th>挙動</th></tr><tr><td><b class=\"key\">フェイルクローズ</b>(既定)</td><td>DNS Firewallが判定不能だとクエリ失敗</td></tr><tr><td><b class=\"key\">フェイルオープン</b></td><td>判定不能時もDNS解決を継続(可用性優先)</td></tr></table><ul><li>EC2からボットネットC&Cへの通信対策：マネージドリスト(ボットネット)をBLOCK</li><li>複数アカウントへの配布はFirewall Managerで一元化</li></ul>",
+       "oxIds": [
+        "c05-ox-021"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/EC2Instance>\n!include <awslib/NetworkingContentDelivery/Route53ResolverDNSFirewall>\n!include <awslib/NetworkingContentDelivery/Route53Resolver>\nleft to right direction\nEC2Instance(ec2,\"EC2\",\"DNSクエリ\")\nRoute53ResolverDNSFirewall(fw,\"DNS Firewall\",\"ボットネットC&Cリスト → BLOCK\")\nRoute53Resolver(r,\"Route 53 Resolver\",\"\")\nec2 --> fw\nfw --> r : 許可されたクエリ\n@enduml"
+      }
+     ],
+     "html": "<ul><li>L7のWebアプリケーションFW。<b class=\"key\">Web ACL</b>(WAFの設定単位)にルール/ルールグループ(ルール集)を定義</li><li>SQLi(不正SQLの注入)・XSS(不正スクリプトの埋込)・IPレート制限(同一IPの大量要求を抑制)・Bot制御・<b class=\"key\">マネージドルールグループ</b>(提供元が更新する既製ルール集)</li><li>アクション：Allow/Block/<b class=\"key\">Count</b>(記録のみ)/CAPTCHA(人間確認)/Challenge</li></ul><table><tr><th>関連付け対象</th><th>可否</th></tr><tr><td>CloudFront(Web ACLはus-east-1)</td><td>可</td></tr><tr><td><b class=\"key\">ALB</b></td><td>可</td></tr><tr><td>API Gateway(REST。API公開サービス)、AppSync(GraphQL API)、Cognito(認証)等</td><td>可</td></tr><tr><td><b class=\"key\">NLB</b></td><td><b class=\"trap\">ひっかけ</b>：不可</td></tr></table><ul><li>SQLi対策の基本：SQLiルールを含むWeb ACLを作成しALBに関連付け</li><li>WAFを使いつつ全区間暗号化：ALBでTLS終端→ターゲットへ再暗号化(WAFはALBで検査するため)</li></ul><table><tr><th>送信先</th><th>リソース名の制約</th><th>分析</th></tr><tr><td>S3</td><td>バケット名が <b class=\"key\">aws-waf-logs-</b> で始まる</td><td><b class=\"key\">Athena</b>(S3上のデータをSQLで検索)で分析</td></tr><tr><td>CloudWatch Logs</td><td>ロググループ名 aws-waf-logs-*</td><td>Logs Insights(ログ検索機能)</td></tr><tr><td>Data Firehose</td><td>ストリーム名 aws-waf-logs-*</td><td>OpenSearch(検索・可視化基盤)等へ</td></tr></table><ul><li>CloudFrontに付けたWAFの検知(ブロック・Count)を分析するなら、<b class=\"key\">WAFのログ設定</b>を有効化し、S3出力＋Athena</li><li>ALBアクセスログには<b class=\"key\">WAFのルールID等は含まれず</b>、WAF評価の詳細は不足する</li><li>サンプリング済みリクエストはコンソールで短期間のみ確認可</li></ul><p>AWS Shield=DDoS攻撃(大量通信でサービスを止める攻撃)を防ぐサービス。</p><table><tr><th>項目</th><th>Standard</th><th>Advanced</th></tr><tr><td>料金</td><td><b class=\"key\">無料</b>・自動</td><td><b class=\"key\">有料</b>(月額＋データ転送、1年契約)</td></tr><tr><td>対象攻撃</td><td>L3/L4の一般的DDoS</td><td>大規模L3/4/7、高度な検知</td></tr><tr><td>対象リソース</td><td>全AWS顧客</td><td>CloudFront、Route 53、Global Accelerator、ALB/NLB、EIP</td></tr><tr><td>追加機能</td><td>-</td><td><b class=\"key\">SRT</b>(AWSの攻撃対応専門チーム)支援、<b class=\"key\">費用保護</b>(攻撃で増えた利用料の還付)、WAF追加費用なしのアプリ層緩和</td></tr></table><ul><li>医療等で「転送中暗号化＋クラウド内検査＋DDoS対策(費用保護含む)」：MACsec(専用線のL2暗号化)対応のDX(Direct Connect)＋GWLB＋第三者FW＋<b class=\"key\">Shield Advanced</b></li><li>L7のDDoSにはShield Advanced＋WAF</li></ul><ul><li>Firewall Manager=Organizations(複数アカウントの管理組織)全体のFW設定を<b class=\"key\">一元管理・自動適用</b>。新規アカウント/リソースにも自動展開</li><li>ポリシー種別：WAF、Shield Advanced、<b class=\"key\">Security Group(共通/監査/使用状況)</b>、Network Firewall、DNS Firewall、NACL</li></ul><table><tr><th>前提(50超アカウント等)</th><th>内容</th></tr><tr><td>AWS Organizations</td><td>全機能有効の組織にアカウントを参加</td></tr><tr><td><b class=\"key\">Firewall Manager管理者</b></td><td>管理アカウント(組織の親アカウント)が指定</td></tr><tr><td><b class=\"key\">AWS Config</b>(設定変更の記録・評価)</td><td>全アカウント・全対象リージョンで有効化</td></tr></table><ul><li>チームの自律性を保ちつつ、SGの過剰許可(0.0.0.0/0等)を<b class=\"key\">監査ポリシー</b>(ルール逸脱の検出)で検出・修復</li><li>NFW(Network Firewall)とWAFのポリシーも1か所で集中管理 → 運用効率が最も高い</li></ul><ul><li>VPCからの<b class=\"key\">DNSクエリ</b>(ドメイン名のIP問い合わせ)をフィルタ(Route 53 Resolver=VPCのDNSリゾルバ経由が対象)</li><li>ドメインリスト：<b class=\"key\">マネージドドメインリスト</b>(マルウェア、ボットネットC&C(ボットネット=乗っ取られた端末網、C&C=その指令サーバー)、AWS脅威リスト)とカスタム</li><li>アクション：ALLOW/ALERT/BLOCK(NODATA=該当なし応答・NXDOMAIN=存在しない応答・OVERRIDE=指定値へ差替)</li></ul><table><tr><th>設定</th><th>挙動</th></tr><tr><td><b class=\"key\">フェイルクローズ</b>(既定)</td><td>DNS Firewallが判定不能だとクエリ失敗</td></tr><tr><td><b class=\"key\">フェイルオープン</b></td><td>判定不能時もDNS解決を継続(可用性優先)</td></tr></table><ul><li>EC2からボットネットC&Cへの通信対策：マネージドリスト(ボットネット)をBLOCK</li><li>複数アカウントへの配布はFirewall Managerで一元化</li></ul>"
+    }
+   ],
+   "ox": [
+    {
+     "id": "c05-ox-001",
+     "text": "Security Groupには拒否(Deny)ルールを設定できる。",
+     "answer": false,
+     "explain": "SGは<b class=\"key\">許可ルールのみ</b>。明示的な拒否はNACLで行う。",
+     "sec": "Security Group",
+     "lesson": "c05-l01"
+    },
+    {
+     "id": "c05-ox-002",
+     "text": "Security Groupはステートフルなので、許可した通信の戻りは別途許可不要である。",
+     "answer": true,
+     "explain": "<b class=\"key\">ステートフル</b>のため戻りは自動許可される。",
+     "sec": "Security Group",
+     "lesson": "c05-l01"
+    },
+    {
+     "id": "c05-ox-003",
+     "text": "NACLはステートレスのため、インバウンド80を許可してもアウトバウンドの応答ポート許可が必要である。",
+     "answer": true,
+     "explain": "<b class=\"key\">エフェメラルポート</b>(1024-65535)の送信許可が必要。",
+     "sec": "ネットワークACL(NACL)",
+     "lesson": "c05-l01"
+    },
+    {
+     "id": "c05-ox-004",
+     "text": "NACLのルールは、番号が大きい順に評価される。",
+     "answer": false,
+     "explain": "<b class=\"key\">小さい番号</b>から評価し、最初の一致で決定する。",
+     "sec": "ネットワークACL(NACL)",
+     "lesson": "c05-l01"
+    },
+    {
+     "id": "c05-ox-005",
+     "text": "S3のIPアドレス変更に追従するには、SGの送信ルールにS3のマネージドプレフィックスリストを指定する。",
+     "answer": true,
+     "explain": "<b class=\"key\">マネージドプレフィックスリスト</b>はAWSが更新を反映する。",
+     "sec": "SGとNACLの比較・最小権限",
+     "lesson": "c05-l01"
+    },
+    {
+     "id": "c05-ox-006",
+     "text": "Session Managerを使えば、インバウンドの22/3389を開放せずにEC2へ接続できる。",
+     "answer": true,
+     "explain": "<b class=\"key\">Session Manager</b>はエージェントからのアウトバウンド接続でセッションを張る。",
+     "sec": "ホスト層の保護(IMDS・Session Manager)",
+     "lesson": "c05-l01"
+    },
+    {
+     "id": "c05-ox-007",
+     "text": "Network Firewallのトラフィックは、ファイアウォールエンドポイントを経由するようルーティングして検査する。",
+     "answer": true,
+     "explain": "<b class=\"key\">ファイアウォールエンドポイント</b>をルートの宛先にして経路を制御する。",
+     "sec": "Network Firewallの構成要素",
+     "lesson": "c05-l02"
+    },
+    {
+     "id": "c05-ox-008",
+     "text": "ステートレスエンジンはパケット単位で評価し、ステートフルエンジンへ転送するアクションも選べる。",
+     "answer": true,
+     "explain": "ステートレスは<b class=\"key\">ステートフルへ転送</b>(forward to stateful)が選べる。",
+     "sec": "ステートレスとステートフル",
+     "lesson": "c05-l02"
+    },
+    {
+     "id": "c05-ox-009",
+     "text": "各VPCにNetwork Firewallを分散配置し、ルートテーブルを更新すれば、VPCピアリング構成を変えずに侵入防止を追加できる。",
+     "answer": true,
+     "explain": "<b class=\"key\">分散型</b>は既存構成を残したまま各VPCへ追加できる。",
+     "sec": "分散型デプロイ(各VPCに配置)",
+     "lesson": "c05-l02"
+    },
+    {
+     "id": "c05-ox-010",
+     "text": "集中型検査では、TGWの検査VPCアタッチメントでアプライアンスモードを有効にして経路の対称性を保つ。",
+     "answer": true,
+     "explain": "<b class=\"key\">アプライアンスモード</b>でAZ間の非対称ルーティングによるドロップを防ぐ。",
+     "sec": "集中型デプロイ(TGW＋検査VPC)",
+     "lesson": "c05-l02"
+    },
+    {
+     "id": "c05-ox-011",
+     "text": "集中型検査のHOME_NETには、VPCの自CIDRだけでなく全スポークのCIDRを含めるのが望ましい。",
+     "answer": true,
+     "explain": "<b class=\"key\">HOME_NET</b>が内部ネットワークを定義するため。",
+     "sec": "集中型デプロイ(TGW＋検査VPC)",
+     "lesson": "c05-l02"
+    },
+    {
+     "id": "c05-ox-012",
+     "text": "Network Firewallのポリシーやルールグループは、AWS RAMで他アカウントと共有できる。",
+     "answer": true,
+     "explain": "<b class=\"key\">AWS RAM</b>で共有し、ポリシー数と管理を削減できる。",
+     "sec": "ログ・共有・ルール管理",
+     "lesson": "c05-l02"
+    },
+    {
+     "id": "c05-ox-013",
+     "text": "Network FirewallのルールグループからVPCのプレフィックスリストを参照できる。",
+     "answer": true,
+     "explain": "<b class=\"key\">プレフィックスリスト</b>を参照すればIP変更に自動追従する。",
+     "sec": "ログ・共有・ルール管理",
+     "lesson": "c05-l02"
+    },
+    {
+     "id": "c05-ox-014",
+     "text": "AWS WAFのWeb ACLをNLBに関連付けられる。",
+     "answer": false,
+     "explain": "WAFはALB/CloudFront/API Gatewayなど。<b class=\"key\">NLBは非対応</b>。",
+     "sec": "AWS WAF",
+     "lesson": "c05-l03"
+    },
+    {
+     "id": "c05-ox-015",
+     "text": "ALBの手前で暗号化通信を検査させるには、ALBでTLSを終端し、必要ならターゲットへ再暗号化する。",
+     "answer": true,
+     "explain": "WAFはL7で内容を見るため<b class=\"key\">ALBでTLS終端</b>が前提。",
+     "sec": "AWS WAF",
+     "lesson": "c05-l03"
+    },
+    {
+     "id": "c05-ox-016",
+     "text": "WAFが検知した攻撃の詳細な分析には、WAFのログ設定を有効にしてS3等へ出力する。",
+     "answer": true,
+     "explain": "<b class=\"key\">WAFログ</b>はルールIDやアクションを含む。S3＋Athenaで集計できる。",
+     "sec": "WAFログと分析",
+     "lesson": "c05-l03"
+    },
+    {
+     "id": "c05-ox-017",
+     "text": "Shield Advancedには、DDoSによる請求急増に対する費用保護がある。",
+     "answer": true,
+     "explain": "<b class=\"key\">費用保護</b>はShield Advancedの特典。",
+     "sec": "AWS Shield",
+     "lesson": "c05-l03"
+    },
+    {
+     "id": "c05-ox-018",
+     "text": "Shield Standardは追加料金なしですべてのAWS顧客に自動適用される。",
+     "answer": true,
+     "explain": "<b class=\"key\">Standard</b>は無償で常時有効。",
+     "sec": "AWS Shield",
+     "lesson": "c05-l03"
+    },
+    {
+     "id": "c05-ox-019",
+     "text": "Firewall Managerを使うには、対象アカウントでAWS Configを有効にする必要がある。",
+     "answer": true,
+     "explain": "<b class=\"key\">AWS Config</b>がリソース評価の前提。",
+     "sec": "AWS Firewall Manager",
+     "lesson": "c05-l03"
+    },
+    {
+     "id": "c05-ox-020",
+     "text": "Firewall Managerは、SGの過剰許可を検出する監査ポリシーを設定できる。",
+     "answer": true,
+     "explain": "SGの<b class=\"key\">監査ポリシー</b>でルールの逸脱を検出・修復する。",
+     "sec": "AWS Firewall Manager",
+     "lesson": "c05-l03"
+    },
+    {
+     "id": "c05-ox-021",
+     "text": "DNS Firewallが応答できない場合も名前解決を継続させたいときは、VPCのフェイルオープンを有効にする。",
+     "answer": true,
+     "explain": "<b class=\"key\">フェイルオープン</b>で可用性を優先できる(既定はフェイルクローズ)。",
+     "sec": "Route 53 Resolver DNS Firewall",
+     "lesson": "c05-l03"
+    }
+   ],
+   "mc": [
+    {
+     "id": "c05-ct-001",
+     "chapter": "SG/NACL",
+     "lead": "原因と対処を1つ選択してください。",
+     "body": "NACLでインバウンドTCP 80を許可したが、クライアントへ応答が届かない。アウトバウンドの許可ルールは設定していない。",
+     "choices": [
+      "IGWを再作成する",
+      "Security Groupのインバウンドを削除する",
+      "アウトバウンドにエフェメラルポート(1024-65535)の許可ルールを追加する",
+      "NACLのルール番号を大きくする"
+     ],
+     "answer": [
+      3
+     ],
+     "multi": 1,
+     "explain": "NACLはステートレスで戻り通信も別途許可が必要。クライアントの一時ポート(1024-65535)宛のアウトバウンドを許可する。",
+     "pages": "NACL"
+    },
+    {
+     "id": "c05-ct-002",
+     "chapter": "SG/NACL",
+     "lead": "最も運用負荷が少ない方法を選択してください。",
+     "body": "S3のIPアドレスJSONからSGの送信ルールを作成していたが、S3のIP変更で接続がタイムアウトした。",
+     "choices": [
+      "S3のマネージドプレフィックスリストをSGの送信ルールに指定する",
+      "NACLで0.0.0.0/0へ全許可する",
+      "SGを削除する",
+      "IPの変更を毎週手動で反映する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "AWS管理のプレフィックスリストはIP変更を自動反映する。",
+     "pages": "SGとNACLの比較・最小権限"
+    },
+    {
+     "id": "c05-ct-003",
+     "chapter": "SG/NACL",
+     "lead": "要件を満たす設定を選択してください。",
+     "body": "ホストFWで送信を全遮断したEC2からIMDSを利用したい。",
+     "choices": [
+      "0.0.0.0/0のTCP 22を許可する",
+      "169.254.169.254宛のTCP 80のアウトバウンドを許可する",
+      "UDP 53のみ許可する",
+      "10.0.0.0/8宛の全トラフィックを許可する"
+     ],
+     "answer": [
+      2
+     ],
+     "multi": 1,
+     "explain": "IMDSはリンクローカルの169.254.169.254:80で提供される。このアドレス宛の送信が必要。",
+     "pages": "IMDS"
+    },
+    {
+     "id": "c05-ct-004",
+     "chapter": "Network Firewall",
+     "lead": "最も適切な構成を選択してください。",
+     "body": "プライベートEC2からのインターネット向け送信をNetwork Firewallでフィルタしたい。NAT GWを使用している。",
+     "choices": [
+      "FW専用サブネットを作り、NAT GWの出力をFWエンドポイント経由でIGWへ流すルートにする",
+      "NACLでFWを指定する",
+      "VPCピアリングを追加する",
+      "SGにFWのIDを追加する"
+     ],
+     "answer": [
+      1
+     ],
+     "multi": 1,
+     "explain": "FW専用サブネットのエンドポイントをルート宛先にし、NATサブネットRT→FWエンドポイント、FWサブネットRT→IGWの順に設定する。",
+     "pages": "分散型デプロイ"
+    },
+    {
+     "id": "c05-ct-005",
+     "chapter": "Network Firewall",
+     "lead": "TGWによる集中型検査の構成として適切なものを選択してください。(3つ選択)",
+     "body": "複数VPCの通信をNetwork Firewallで集中検査する。",
+     "choices": [
+      "TGWルートテーブルを2つに分けて検査VPC経由にする",
+      "各スポークVPCのIGWを検査VPCに接続する",
+      "HOME_NETに自社CIDRを設定する",
+      "検査VPCの全AZにファイアウォールエンドポイントを配置する",
+      "SGで検査を代替する",
+      "検査VPCアタッチメントのアプライアンスモードを無効にする"
+     ],
+     "answer": [
+      1,
+      3,
+      4
+     ],
+     "multi": 3,
+     "explain": "全AZ配置・HOME_NET設定・TGWRT分離が集中型の要点。アプライアンスモードは有効にする。IGWはVPC間で共有できない。",
+     "pages": "集中型デプロイ"
+    },
+    {
+     "id": "c05-ct-006",
+     "chapter": "Network Firewall",
+     "lead": "最も適切な方法を選択してください。(3つ選択)",
+     "body": "50のアカウントで共通のWebフィルタを適用し、ポリシー数を最小化したい。",
+     "choices": [
+      "各アカウントで同一ポリシーを手作業で複製する",
+      "AWS RAMでOrganization内に共有する",
+      "共有先のアカウントでポリシーを利用する",
+      "管理アカウントでポリシーを一元作成する",
+      "アカウントごとに別のルールグループを作る"
+     ],
+     "answer": [
+      2,
+      3,
+      4
+     ],
+     "multi": 3,
+     "explain": "一元作成＋RAM共有＋共有先での利用で重複を避けられる。手作業複製は管理負荷が高い。",
+     "pages": "ログ・共有・ルール管理"
+    },
+    {
+     "id": "c05-ct-007",
+     "chapter": "WAF",
+     "lead": "要件を満たす構成を選択してください。",
+     "body": "公開アプリをWebリクエスト攻撃から守り、通信をエンドツーエンドで暗号化する。",
+     "choices": [
+      "NLBにWAFを関連付けTCPパススルーにする",
+      "ALBにWAFを関連付け、ALBでTLS終端しターゲットへ再暗号化する",
+      "Network FirewallのステートレスルールでTLSを検査する",
+      "GWLBにWAFを関連付ける"
+     ],
+     "answer": [
+      2
+     ],
+     "multi": 1,
+     "explain": "WAFはALB/CloudFront等に関連付ける。NLBは対象外。ALBで終端して再暗号化すればWAF検査と暗号化を両立できる。",
+     "pages": "AWS WAF"
+    },
+    {
+     "id": "c05-ct-008",
+     "chapter": "WAF",
+     "lead": "要件を満たす手順を選択してください。(3つ選択)",
+     "body": "SQLインジェクション対策をALBに適用する。",
+     "choices": [
+      "Web ACLをALBに関連付ける",
+      "NACLでSQL文をブロックする",
+      "SQLiルールを含むWeb ACLを作成する",
+      "Web ACLをNLBに関連付ける",
+      "WAFログを有効化して分析可能にする"
+     ],
+     "answer": [
+      1,
+      3,
+      5
+     ],
+     "multi": 3,
+     "explain": "Web ACLの作成と関連付けが基本で、ログ有効化で検知を分析できる。NLBは関連付け不可、NACLはL7を見ない。",
+     "pages": "AWS WAF"
+    },
+    {
+     "id": "c05-ct-009",
+     "chapter": "Firewall Manager",
+     "lead": "Firewall Managerで組織の50超アカウントを管理するための手順を選択してください。(3つ選択)",
+     "body": "50超のアカウントを持つ組織でFirewall Managerを利用する。",
+     "choices": [
+      "アカウントごとにWAFを手作業設定する",
+      "NLBを作成する",
+      "各アカウントにIAMユーザーを共有する",
+      "AWS Organizationsで組織にアカウントを参加させる",
+      "全アカウント・対象リージョンでAWS Configを有効化する",
+      "Firewall Manager管理者アカウントを指定する"
+     ],
+     "answer": [
+      4,
+      5,
+      6
+     ],
+     "multi": 3,
+     "explain": "Organizations＋管理者アカウント指定＋AWS Config有効化がFirewall Managerの前提。",
+     "pages": "Firewall Manager"
+    },
+    {
+     "id": "c05-ct-010",
+     "chapter": "DNS Firewall",
+     "lead": "要件を満たす設定を選択してください。",
+     "body": "EC2発のボットネットC&C通信を防ぎ、DNS Firewallの障害時にも名前解決は継続させたい。",
+     "choices": [
+      "Shield Advancedを有効にする",
+      "マネージドドメインリスト(ボットネットC&C)をBLOCKし、VPCのフェイルオープンを有効にする",
+      "SGでUDP 53を拒否する",
+      "NACLで全DNSを遮断する"
+     ],
+     "answer": [
+      2
+     ],
+     "multi": 1,
+     "explain": "DNS Firewallのマネージドリストでブロックし、フェイルオープンで障害時も解決を継続する。",
+     "pages": "DNS Firewall"
+    }
+   ]
+  }
+ ]
+}

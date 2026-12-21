@@ -1,0 +1,18 @@
+{"chapters":[{"no":1,"title":"サンプル章：VPC接続の基礎","headingCount":1,"basePages":2,
+"lessons":[{"id":"c01-l01","title":"VPCピアリングとTransit Gateway","sections":["接続方式"],"html":"",
+"pages":[
+{"id":"c01-l01-p01","title":"VPCピアリング","cont":false,
+"html":"<p><b class=\"key\">VPCピアリング</b>は2つのVPC間をプライベート接続します。<b class=\"key\">推移的ルーティング</b>は不可です。</p><h5>要点</h5><ul><li>CIDRの<b class=\"key\">重複不可</b></li><li>双方のルートテーブルに経路が必要</li></ul>",
+"oxIds":["c01-ox-001","c01-ox-002"],
+"diagram":"@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Groups/VPC>\n!include <awslib/Compute/EC2>\nVPCGroup(a, \"VPC A\") {\n  EC2(ec2a, \"App\", \"\")\n}\nVPCGroup(b, \"VPC B\") {\n  EC2(ec2b, \"DB\", \"\")\n}\nec2a <--> ec2b : Peering\n@enduml"},
+{"id":"c01-l01-p02","title":"Transit Gateway","cont":false,
+"html":"<p><b class=\"key\">Transit Gateway</b>はハブ&amp;スポークで多数のVPCを接続します。<b class=\"key\">TGWルートテーブル</b>で分離できます。</p><p><b class=\"key\">アプライアンスモード</b>で対称ルーティングを保ちます。</p>",
+"oxIds":["c01-ox-003"]}
+]}],
+"ox":[
+{"id":"c01-ox-001","text":"VPCピアリングは推移的ルーティングをサポートする。","answer":false,"explain":"<b class=\"key\">推移的ルーティング</b>は非対応。Transit Gatewayを使う。","sec":"VPCピアリング","lesson":"c01-l01"},
+{"id":"c01-ox-002","text":"ピアリングするVPCのCIDRは重複できない。","answer":true,"explain":"CIDR重複時はピアリング不可。","sec":"VPCピアリング","lesson":"c01-l01"},
+{"id":"c01-ox-003","text":"Transit Gatewayはハブ&スポーク型の接続を提供する。","answer":true,"explain":"多数のVPC/VPNを集約できる。","sec":"Transit Gateway","lesson":"c01-l01"}],
+"mc":[
+{"id":"c01-ct-001","chapter":"サンプル分野","lead":"次の問いに答えなさい。","body":"3つのVPCを相互に接続したい。運用負荷を最小にする方法はどれか。","choices":["VPCピアリングをフルメッシュで構成","Transit Gatewayを使用","インターネット経由でVPN","VPC共有のみ"],"answer":[2],"multi":1,"explain":"Transit Gatewayでハブ&スポークにすると接続数が増えても管理が容易。","pages":"第1章 レッスン1 ページ2"},
+{"id":"c01-ct-002","chapter":"サンプル分野","lead":"2つ選択してください。","body":"TGW経由のVPC間通信を第三者アプライアンスで検査する構成に必要な設定はどれか。","choices":["TGWアテッチメントでアプライアンスモードを有効化","各VPCにNATゲートウェイ","検査VPCにGateway Load Balancer","Direct Connectの追加"],"answer":[1,3],"multi":2,"explain":"GWLBで透過検査し、アプライアンスモードで往復を同じAZに固定する。","pages":"第1章 レッスン1 ページ2"}]}]}

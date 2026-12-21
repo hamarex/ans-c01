@@ -1,0 +1,947 @@
+[
+ {
+  "no": 74,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "Direct Connect",
+   "Transit VIF",
+   "Direct Connect gateway",
+   "Transit Gateway peering"
+  ],
+  "gist": "複数リージョンのTGWをリージョン間ピアした構成で、オンプレからDXで全リージョンに接続したい。トランジットVIFをDXゲートウェイに作成し各TGWを関連付ければ、1本のDXで全リージョンに到達できる。",
+  "chapter": 2
+ },
+ {
+  "no": 75,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "ALB",
+   "アクセスログ",
+   "Athena",
+   "S3"
+  ],
+  "gist": "ALB背後アプリのレスポンスコード・パス・遅延・クライアントIPを取得して分析したい。ALBアクセスログをS3に出力しAthenaでクエリするのが最適(フローログ等にはL7情報がない)。",
+  "chapter": 6
+ },
+ {
+  "no": 76,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "ALB",
+   "アクセスログ",
+   "Lambdaターゲット",
+   "Athena",
+   "S3"
+  ],
+  "gist": "Lambdaをターゲットとする ALB のエラー内容を調べたい。アクセスログの出力先はS3であり、Athenaで検索して受信エラーを確認する。",
+  "chapter": 6
+ },
+ {
+  "no": 77,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "CloudFront",
+   "ALB",
+   "HTTPS",
+   "低レイテンシ"
+  ],
+  "gist": "世界中の企業顧客が少ない遅延でALB上のアプリにHTTPSアクセスし、顧客側FWで許可する接続先を限定したい。CloudFrontをALBの前段に置くエッジ配信が解となる。",
+  "chapter": 4
+ },
+ {
+  "no": 78,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Direct Connect",
+   "BGPコミュニティ",
+   "ローカルプリファレンス",
+   "Transit VIF"
+  ],
+  "gist": "アクティブ/パッシブのDXで、AWS→オンプレはプライマリDCを優先したい。ローカル優先コミュニティを高い値(7300)にしたDCが優先、低い値(7100)が待機になる。",
+  "chapter": 2
+ },
+ {
+  "no": 79,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "Site-to-Site VPN",
+   "ECMP",
+   "BGP",
+   "静的ルーティング",
+   "非対称ルーティング"
+  ],
+  "gist": "TGWのECMP有効VPNで往復が別トンネルになり、CGWでドロップされる問題の解消。帯域を維持するため静的ルーティングのアクティブ/アクティブとする選択肢が正解とされる。",
+  "chapter": 2
+ },
+ {
+  "no": 80,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "VPCトラフィックミラーリング",
+   "NAT Gateway",
+   "CloudWatch Logs Insights",
+   "VPCフローログ"
+  ],
+  "gist": "EC2発のTCP通信について、IP・ポートに加えペイロード先頭8バイトまで収集・分析したい。フローログではペイロードが取れないため、EC2をソースとするトラフィックミラーリングで収集しCloudWatch Logsで分析する。",
+  "chapter": 6
+ },
+ {
+  "no": 81,
+  "answer": "B,C",
+  "select": 2,
+  "topic": [
+   "IPv6",
+   "デュアルスタック",
+   "Direct Connect",
+   "Site-to-Site VPN",
+   "パブリックVIF"
+  ],
+  "gist": "DX+バックアップVPNのハイブリッド構成をIPv6デュアルスタックに最短で移行したい。新しいデュアルスタックVPNを作ってから旧VPNを削除し、DXはデュアルスタックの新VIFへ切り替える。",
+  "chapter": 8
+ },
+ {
+  "no": 82,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Direct Connect",
+   "プライベートVIF",
+   "BGP",
+   "TCP 179"
+  ],
+  "gist": "DX物理接続は稼働しARPも見えるのにプライベートVIFがDOWN。レイヤ2は正常なのでBGPのTCPポート179が顧客ルーターでブロックされていることが原因。",
+  "chapter": 6
+ },
+ {
+  "no": 83,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "IPv6",
+   "Direct Connect Transit VIF",
+   "Site-to-Site VPN",
+   "Egress-only IGW"
+  ],
+  "gist": "既存TGWハイブリッド構成を変更少なくIPv6対応にし、インターネットからの着信は遮断し発信のみ許可したい。トランジットVIFにIPv6のBGPピアを追加、VPNもIPv6対応にし、egress-only IGWを追加する。",
+  "chapter": 8
+ },
+ {
+  "no": 84,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "Gateway Load Balancer",
+   "GWLBエンドポイント",
+   "集中型検査",
+   "インターネットゲートウェイ"
+  ],
+  "gist": "スポークVPCからインターネットへのGWLB利用時のトラフィック順序。VPCルートテーブルでGWLBエンドポイントへ→GWLB→アプライアンス検査→エンドポイント経由で戻りIGWへ出る流れが正しい。",
+  "chapter": 4
+ },
+ {
+  "no": 85,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Transit Gateway",
+   "TGWピアリング",
+   "Site-to-Site VPN",
+   "IPv6"
+  ],
+  "gist": "既存VPC(VGW経由VPN)と別リージョンの新VPCを接続しIPv6オンプレ通信もサポートしたい。VGWはVPN経由のIPv6に非対応のため、各リージョンにTGWを置きピアリングし、IPv4/IPv6対応のVPNをTGWに作る。",
+  "chapter": 8
+ },
+ {
+  "no": 86,
+  "answer": "B,E",
+  "select": 2,
+  "topic": [
+   "VPCフローログ",
+   "NAT Gateway",
+   "Gatewayエンドポイント",
+   "S3",
+   "DynamoDB"
+  ],
+  "gist": "NATゲートウェイ経由の想定外トラフィックによる課金増を調べて削減したい。フローログでNAT通過トラフィックを特定し、S3/DynamoDB向けはゲートウェイエンドポイントをルートテーブルに関連付けてNATを回避する。",
+  "chapter": 1
+ },
+ {
+  "no": 87,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "VPC IPAM",
+   "SCP",
+   "AWS RAM",
+   "ec2:Ipv4IpamPoolId"
+  ],
+  "gist": "アカウントのユーザーが割り当て済みIPAMプール由来のCIDR以外でVPCを作れないよう強制したい。Organizations SCPでIPAMプールID条件を満たさない CreateVpc/AssociateVpcCidrBlock を拒否する。",
+  "chapter": 7
+ },
+ {
+  "no": 88,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "Cloud WAN",
+   "セグメント",
+   "VPCアタッチメント",
+   "マルチリージョン"
+  ],
+  "gist": "BU単位でVPCを分離しつつ複数リージョンへ拡張したい。Cloud WANでBUごとのセグメントを作りVPCアタッチメントを紐付けると、運用負荷少なくセグメント間を隔離できる。",
+  "chapter": 2
+ },
+ {
+  "no": 89,
+  "answer": "A,E",
+  "select": 2,
+  "topic": [
+   "Direct Connect",
+   "MACsec",
+   "CKN/CAK",
+   "暗号化モード"
+  ],
+  "gist": "DX専用接続をMACsecで暗号化する手順。CKN/CAKを接続に関連付けて暗号化モードをshould_encryptとし、オンプレルーター側にも同じMACsecキーを設定する。",
+  "chapter": 2
+ },
+ {
+  "no": 90,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Transit Gateway",
+   "AWS RAM",
+   "TGWアタッチメント",
+   "アベイラビリティゾーン"
+  ],
+  "gist": "共有TGWに接続済みVPCに新AZのサブネットを追加したが通信できない。TGWアタッチメントは対象AZのサブネットを明示的に含める必要があるので、アカウントB側で新サブネットをアタッチメントに追加する。",
+  "chapter": 7
+ },
+ {
+  "no": 91,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "Network Load Balancer",
+   "IPターゲット",
+   "スティッキーセッション",
+   "Direct Connect"
+  ],
+  "gist": "AWSとオンプレのWebサーバへHTTPSを分散し、セッション固定も必要。NLBにオンプレIPを登録でき、スティッキー(送信元IPアフィニティ)も使えるためNLBを選ぶ。",
+  "chapter": 4
+ },
+ {
+  "no": 92,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "AWS Network Firewall",
+   "ロギング",
+   "ステートフルエンジン",
+   "ステートレスエンジン"
+  ],
+  "gist": "Network Firewallで全フローとDROP/ALERTの詳細を記録したい。ステートフル/ステートレス各エンジンのログ送信先を個別に設定する。",
+  "chapter": 5
+ },
+ {
+  "no": 93,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "Route 53プライベートホストゾーン",
+   "Resolverインバウンドエンドポイント",
+   "条件付き転送",
+   "フェイルオーバー"
+  ],
+  "gist": "オンプレからプライベートドメイン名でVPC内アプリへアクセスし、インターネット非公開にしたい。プライベートホストゾーン+Resolverインバウンドエンドポイント、オンプレDNSで条件付き転送を行う。",
+  "chapter": 3
+ },
+ {
+  "no": 94,
+  "answer": "A,C",
+  "select": 2,
+  "topic": [
+   "Network Manager",
+   "ルート分析",
+   "VPCフローログ",
+   "Transit Gateway"
+  ],
+  "gist": "TGW経由で新VPCのWindowsからドメインコントローラへ疎通しない問題の調査。Network Managerのルート分析で経路を確認し、フローログで実際の通信可否を見る。",
+  "chapter": 6
+ },
+ {
+  "no": 95,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "Global Accelerator",
+   "NLB",
+   "静的IP",
+   "IoT"
+  ],
+  "gist": "DNS解決できないIoTデバイスの接続先をコスト効率よく用意したい。Global Acceleratorが提供する固定IPをNLB(ASG)の前段に置き、デバイスはそのIPに直接接続する。",
+  "chapter": 4
+ },
+ {
+  "no": 96,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "NLB",
+   "IPv6",
+   "デュアルスタック",
+   "ルートテーブル"
+  ],
+  "gist": "デュアルスタックNLB経由のIPv6がバックエンドに届かないトラブルの原因。EC2サブネットのルートテーブルにIPv6ルートがないことが原因。",
+  "chapter": 8
+ },
+ {
+  "no": 97,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Route 53",
+   "レイテンシーベースルーティング",
+   "ヘルスチェック",
+   "IoT"
+  ],
+  "gist": "世界各地のIoTデータを最短でAWSに届けたい。Route 53のレイテンシールーティングで最寄りのエンドポイントへ誘導し、ターゲットの正常性評価を有効にしてフェイルオーバーさせる。",
+  "chapter": 3
+ },
+ {
+  "no": 98,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "AWS WAF",
+   "Athena",
+   "ALBアクセスログ",
+   "CloudFront"
+  ],
+  "gist": "CloudFrontに付けたWAFが検知した攻撃をAthenaで分析したい。サイトの正解はALBアクセスログをS3へ出してAthenaで分析する案(通常はWAFログ設定が自然だが、サイトの答えはD)。",
+  "chapter": 5
+ },
+ {
+  "no": 99,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "VPC Reachability Analyzer",
+   "SNS",
+   "セキュリティグループ",
+   "EventBridge"
+  ],
+  "gist": "SG変更のたびにインターネット→EC2の443疎通を自動検証し、不通なら通知したい。Reachability Analyzerのパスを作り、変更時に実行して失敗したらSNSで通知する。",
+  "chapter": 6
+ },
+ {
+  "no": 100,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "Storage Gateway",
+   "インターネット接続",
+   "コスト"
+  ],
+  "gist": "テープバックアップをStorage Gatewayに置き換える初期テストを最小コストで始めたい。専用線は不要で、既存のインターネット接続を使えばよい。",
+  "chapter": 8
+ },
+ {
+  "no": 101,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "PrivateLink",
+   "VPCエンドポイントサービス",
+   "共有サービスVPC",
+   "マルチアカウント"
+  ],
+  "gist": "多数のBUのVPCから中央共有サービスVPCのデータを安全かつ拡張性高く利用したい。PrivateLinkのエンドポイントサービスを提供し各VPCにエンドポイントを作成する。",
+  "chapter": 7
+ },
+ {
+  "no": 102,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "VPCトラフィックミラーリング",
+   "NAT Gateway",
+   "CloudWatch Logs Insights"
+  ],
+  "gist": "EC2発のTCP通信のIP・ポート・先頭8バイトを収集・分析したい。EC2をソースとするトラフィックミラーリングでデータを取得しCloudWatch Logsで分析する(問80と同型)。",
+  "chapter": 6
+ },
+ {
+  "no": 103,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "S3 VPCエンドポイント",
+   "プレフィックスリスト",
+   "セキュリティグループ"
+  ],
+  "gist": "S3のIPアドレスJSONを使ったSG許可がIP変更でタイムアウトを起こす。S3のマネージドプレフィックスリストをSG送信ルールに指定すれば最小労力で追従する。",
+  "chapter": 5
+ },
+ {
+  "no": 104,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "Direct Connect",
+   "BGP",
+   "AS_PATH プリペンド",
+   "フェイルオーバー"
+  ],
+  "gist": "5Gbps接続を優先し、障害時に2Gbps接続へ切替えたい。2Gbps側から広告するルートにAS_PATHを付加して劣後させる。",
+  "chapter": 2
+ },
+ {
+  "no": 105,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "VPCトラフィックミラーリング",
+   "NLB",
+   "UDPリスナー",
+   "Nitro"
+  ],
+  "gist": "ミラーリング先にNLBを使うがトラフィックが届かない。ミラーはVXLAN(UDP 4789)で送られるため、NLBをターゲットにしUDPリスナーを使う。",
+  "chapter": 6
+ },
+ {
+  "no": 106,
+  "answer": "A,C",
+  "select": 2,
+  "topic": [
+   "Route 53プライベートホストゾーン",
+   "Resolverインバウンドエンドポイント",
+   "エイリアスレコード",
+   "ALB"
+  ],
+  "gist": "オフィスからVPN経由でプライベートドメインの社内サイトを引けるようにしたい。PHZにALBへのエイリアスを作り、Resolverインバウンドへ条件付き転送する。",
+  "chapter": 3
+ },
+ {
+  "no": 107,
+  "answer": "A,D",
+  "select": 2,
+  "topic": [
+   "VPCフローログ",
+   "NAT Gateway",
+   "CloudWatch Logs Insights",
+   "Athena"
+  ],
+  "gist": "NATゲートウェイ使用量増の原因調査。NATのENIでフローログを有効化し、CloudWatch Logs Insights、またはS3+Athenaで分析する。",
+  "chapter": 6
+ },
+ {
+  "no": 108,
+  "answer": "B,D",
+  "select": 2,
+  "topic": [
+   "PrivateLink",
+   "VPCエンドポイントサービス",
+   "NLB",
+   "ALBターゲット"
+  ],
+  "gist": "承認済みの顧客アカウントだけにALB背後のWebサービスを公開したい。ALBをターゲットとするNLBをPrivateLinkエンドポイントサービスに関連付け、承認制にする。",
+  "chapter": 7
+ },
+ {
+  "no": 109,
+  "answer": "D,E,F",
+  "select": 3,
+  "topic": [
+   "MACsec",
+   "Direct Connect",
+   "Gateway Load Balancer",
+   "Shield Advanced"
+  ],
+  "gist": "医療系ワークロードで、転送中暗号化・クラウド内検査・DDoS対策(費用保護含む)が必要。MACsec対応DX、GWLB+サードパーティFW、Shield Advancedを組み合わせる。",
+  "chapter": 5
+ },
+ {
+  "no": 110,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "PrivateLink",
+   "Site-to-Site VPN",
+   "SaaS",
+   "ルーティングアプライアンス"
+  ],
+  "gist": "SaaSをAWS移行し、AWS顧客はVPCから直接、オンプレ顧客はIPsecで接続させたい。AWS顧客にはPrivateLink、オンプレ側VPN終端にはVPC内のサードパーティルーターを使う。",
+  "chapter": 7
+ },
+ {
+  "no": 111,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "Route 53 Resolver",
+   "アウトバウンドエンドポイント",
+   "Site-to-Site VPN"
+  ],
+  "gist": "移行期間3か月だけEC2からオンプレ名を解決したい。最小設定としてVPNとResolverアウトバウンドエンドポイントを用意する。",
+  "chapter": 3
+ },
+ {
+  "no": 112,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Transit Gateway",
+   "TGWピアリング",
+   "静的ルート",
+   "Direct Connect"
+  ],
+  "gist": "eu-central-1の新VPCをオンプレとeu-west-2に接続しつつDXへの影響を最小化したい。新リージョンにTGWを作成しeu-west-2のTGWとピアリングして静的ルートで相互到達させる。",
+  "chapter": 2
+ },
+ {
+  "no": 113,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Direct Connect",
+   "Direct Connect gateway",
+   "Transit Gateway",
+   "TGWピアリング"
+  ],
+  "gist": "ロンドンオフィスと米国DC、us-east-1/eu-west-2のVPC間を相互接続したい。新DXを既存DXゲートウェイに接続し、eu-west-2のTGWも関連付けて、両リージョンのTGWをピアリングする。",
+  "chapter": 2
+ },
+ {
+  "no": 114,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "Network Manager",
+   "ルート分析",
+   "VPCフローログ",
+   "Transit Gateway"
+  ],
+  "gist": "リージョン間TGW構成でEC2同士が通信できない原因調査。Network Managerでルートを分析し、VPCルートテーブルとフローログでSG/NACLの許可・拒否を確認する。",
+  "chapter": 6
+ },
+ {
+  "no": 115,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "Direct Connect gateway",
+   "Transit VIF",
+   "TGWピアリング",
+   "マルチリージョン"
+  ],
+  "gist": "2リージョンにDXを張り、フェイルオーバーと拠点間の距離を維持したい。DXゲートウェイにトランジットVIFで接続し、各リージョンのTGWを関連付けてTGW間をピアリングする。",
+  "chapter": 2
+ },
+ {
+  "no": 116,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "VPC Reachability Analyzer",
+   "EventBridge",
+   "CloudTrail",
+   "Lambda"
+  ],
+  "gist": "SG/NACL/ルート変更後にVPC内リソース間の疎通を自動確認したい。変更を検知するEventBridgeルールからLambdaでReachability Analyzerを実行する。",
+  "chapter": 6
+ },
+ {
+  "no": 117,
+  "answer": "A,B,F",
+  "select": 3,
+  "topic": [
+   "Global Accelerator",
+   "Route 53レイテンシールーティング",
+   "ACM",
+   "ALB"
+  ],
+  "gist": "8リージョンのALBを単一ドメインにまとめ、利用者の遅延を最小化したい。us-east-1のACM証明書、Route 53のレイテンシールーティング、Global Acceleratorを組み合わせる。",
+  "chapter": 4
+ },
+ {
+  "no": 118,
+  "answer": "B,C,E",
+  "select": 3,
+  "topic": [
+   "AWS Firewall Manager",
+   "AWS Organizations",
+   "AWS Config"
+  ],
+  "gist": "50超のアカウントでFirewall Managerを使うための前提手順。組織内アカウントの構成、管理者アカウントの指定、全アカウント・リージョンでAWS Configを有効化する。",
+  "chapter": 5
+ },
+ {
+  "no": 119,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "Direct Connect",
+   "BFD",
+   "BGPフェイルオーバー"
+  ],
+  "gist": "DXのアクティブ/パッシブ冗長でBGPフェイルオーバーが1分超かかる。オンプレルーターでBFDを有効にすると障害検知が秒単位に短縮される。",
+  "chapter": 2
+ },
+ {
+  "no": 120,
+  "answer": "A,C,E",
+  "select": 3,
+  "topic": [
+   "Direct Connect",
+   "トランジットVIF",
+   "ARP",
+   "VLAN"
+  ],
+  "gist": "DX接続はUPだがVIFがダウンしPeer IPにpingできない。レイヤ2/3の確認としてサブインターフェースのIP/マスク、ARPテーブルのAWS側MAC、VLANタグを検証する。",
+  "chapter": 6
+ },
+ {
+  "no": 121,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "Direct Connect",
+   "プライベートVIF",
+   "VPCピアリング",
+   "データ転送料金"
+  ],
+  "gist": "開発/テスト/本番/管理VPCへのDX接続で、管理VPCからの監視通信料金を抑えたい。各VPCにプライベートVIFを作り、VPC間ピアリングで監視する構成が選ばれている(コスト重視)。",
+  "chapter": 2
+ },
+ {
+  "no": 122,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "AWS Cloud WAN",
+   "コアネットワークポリシー",
+   "静的ルート",
+   "セグメント"
+  ],
+  "gist": "Cloud WANの別セグメントにあるVPC同士を通信させたい。デフォルトではセグメント間は隔離されるため、ポリシーで各セグメントに相手CIDR向けの静的ルートをアタッチメントを指して追加する。",
+  "chapter": 2
+ },
+ {
+  "no": 123,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "AWS Config",
+   "internet-gateway-authorized-vpc-only",
+   "EventBridge",
+   "SNS"
+  ],
+  "gist": "アプリサブネットにIGW向けデフォルトルートが追加されたら通知したい。Configのマネージドルールで検出し、EventBridgeからSNSでメール通知するのが最小労力。",
+  "chapter": 6
+ },
+ {
+  "no": 124,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "Transit Gateway",
+   "ルートテーブル",
+   "伝播",
+   "共有サービスVPC"
+  ],
+  "gist": "本番/非本番は共有サービスVPCとだけ通信させ、両者間は遮断したい。本番・非本番アタッチメント用のTGWルートテーブルには共有サービスのルートのみ伝播し、共有サービス用テーブルには両方を伝播する。",
+  "chapter": 2
+ },
+ {
+  "no": 125,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "ALB",
+   "ECC証明書",
+   "HTTPSリスナー",
+   "スティッキーセッション"
+  ],
+  "gist": "ECC証明書のTLSをロードバランサーでオフロードし、ステートフル接続を維持したい。ALBにECC証明書を使うHTTPSリスナーを設け、アプリベースのスティッキーセッションを有効にする。",
+  "chapter": 4
+ },
+ {
+  "no": 126,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "CloudWatch Internet Monitor",
+   "EventBridge",
+   "サードパーティ連携"
+  ],
+  "gist": "VPC内アプリのインターネット健全性イベントを外部ツールに通知したい。Internet Monitorのイベント配信先に外部APIエンドポイントを設定するのが最小労力(サイトの正解)。",
+  "chapter": 6
+ },
+ {
+  "no": 127,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "EC2インスタンスメタデータ",
+   "169.254.169.254",
+   "ホストファイアウォール"
+  ],
+  "gist": "送信を全遮断するホストFWでIMDSを利用するための例外ルール。169.254.169.254宛てTCP80のアウトバウンドを許可する。",
+  "chapter": 5
+ },
+ {
+  "no": 128,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Gateway Load Balancer",
+   "サードパーティファイアウォール",
+   "NAT",
+   "コスト効率"
+  ],
+  "gist": "FWアプライアンスでの検査とNATをLBの背後に置く最もコスト効率の良い構成。GWLBをターゲットにアプライアンスを置き、NICをプライベート/パブリックに分けてアプライアンスのNATでインターネットへ出す。",
+  "chapter": 4
+ },
+ {
+  "no": 129,
+  "answer": "B,D,E",
+  "select": 3,
+  "topic": [
+   "CloudFront",
+   "ACM",
+   "ALB",
+   "HTTPS",
+   "オリジン暗号化"
+  ],
+  "gist": "ビューア〜CloudFront〜ALB〜EC2の全区間をHTTPS化したい。CloudFrontにACMカスタム証明書とHTTPSリダイレクト、ALBにACM証明書のHTTPSリスナー(HTTPのみ削除)、EC2にも証明書でHTTPSターゲットグループを用意する。",
+  "chapter": 4
+ },
+ {
+  "no": 130,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "Direct Connect SiteLink",
+   "トランジットVIF",
+   "Direct Connectゲートウェイ"
+  ],
+  "gist": "2つのオンプレDC間の専用回線が不安定で、AWSのDC接続を迂回経路にしたい。既存トランジットVIFでSiteLinkを有効にすれば、AWSバックボーン経由でDC間を直接接続できる。",
+  "chapter": 2
+ },
+ {
+  "no": 131,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "IPv6専用サブネット",
+   "DNS64",
+   "NAT64",
+   "NAT Gateway"
+  ],
+  "gist": "IPv6専用EC2がIPv4のみのサービスと通信できない。サブネットでDNS64を有効にし、64:ff9b::/96宛てをNATゲートウェイ(NAT64)へ向けるルートを作る。",
+  "chapter": 8
+ },
+ {
+  "no": 132,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Site-to-Site VPN",
+   "TGW",
+   "CloudWatch TunnelState",
+   "冗長化"
+  ],
+  "gist": "単一CGW・単一ISPのVPNが断しても通知がなかった。第2のCGW/ISPで2本目のVPNを作成し、各VPNにTunnelStateアラーム(1未満)を設定して通知する。",
+  "chapter": 2
+ },
+ {
+  "no": 133,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "VPCフローログ",
+   "カスタムフォーマット",
+   "S3",
+   "ライフサイクル"
+  ],
+  "gist": "EC2とRDSの全通信を12か月保存(90日以降は低頻度)し、vpc-id/subnet-id/tcp-flagsも見たい。カスタムフォーマットのフローログをS3に出力するのが最安。",
+  "chapter": 6
+ },
+ {
+  "no": 134,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "VPCトラフィックミラーリング",
+   "NLB",
+   "UDPリスナー"
+  ],
+  "gist": "ミラー先をNLBにしたが届かない。ミラーはVXLAN/UDPで送られるため、NLBをターゲットに選びUDPリスナーを用いる(問105と同型)。",
+  "chapter": 6
+ },
+ {
+  "no": 135,
+  "answer": "A,B,C",
+  "select": 3,
+  "topic": [
+   "Direct Connect",
+   "MACsec",
+   "CKN/CAK"
+  ],
+  "gist": "DXの区間を暗号化する手順。MACsec対応ポートで接続を作成し、CKN/CAKペアを接続に関連付け、オンプレルーターにも同じキーを設定する。",
+  "chapter": 2
+ },
+ {
+  "no": 136,
+  "answer": "B,C",
+  "select": 2,
+  "topic": [
+   "AWS Cloud WAN",
+   "isolate-attachments",
+   "検査VPC",
+   "ネットワークポリシー"
+  ],
+  "gist": "新BUのVPC同士は通信不可、インターネット向けは検査を通す要件。BUセグメントでisolate-attachmentsを有効にし、検査用セグメントとのセグメント共有をポリシーで作る。",
+  "chapter": 2
+ },
+ {
+  "no": 137,
+  "answer": "B,C",
+  "select": 2,
+  "topic": [
+   "Gateway Load Balancer",
+   "ゾーン間負荷分散",
+   "検査インスタンス",
+   "可用性"
+  ],
+  "gist": "AZごとに検査インスタンス1台だけだと障害時にトラフィックが途切れる。AZごとにインスタンスを追加し、GWLBのクロスゾーン負荷分散を有効にして耐障害性を確保する。",
+  "chapter": 4
+ },
+ {
+  "no": 138,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Route 53 Resolver",
+   "Resolverルール",
+   "転送ルール",
+   "VPCエンドポイント"
+  ],
+  "gist": "VPC内EC2からオンプレ内部ドメイン(example.internal)を解決しつつSecrets ManagerのPrivateLinkも使う。Resolverルールでオンプレ側DNSへ転送しVPCに関連付ける。",
+  "chapter": 3
+ },
+ {
+  "no": 139,
+  "answer": "A,E",
+  "select": 2,
+  "topic": [
+   "ALB",
+   "パスベースルーティング",
+   "送信元IP条件",
+   "スティッキーセッション"
+  ],
+  "gist": "同一URLの/management以下をオンプレIPのみに管理アプリへ振り分け、通常のWebはステートレス。リスナールールでパスと送信元IPを条件に管理TGへ転送し、管理側のみスティッキーを有効、Web側は無効にする。",
+  "chapter": 4
+ },
+ {
+  "no": 140,
+  "answer": "A,C,D",
+  "select": 3,
+  "topic": [
+   "Route 53プライベートホストゾーン",
+   "Resolverエンドポイント",
+   "ハイブリッドDNS",
+   "AWS Managed Microsoft AD"
+  ],
+  "gist": "オンプレとAWSの双方向名前解決で、アカウントごとにサブドメインを管理させたい。中央のPHZとResolverのイン/アウトバウンド+転送ルールで集約し、各アカウントとのネットワーク到達性も確保する。",
+  "chapter": 3
+ },
+ {
+  "no": 141,
+  "answer": "D",
+  "select": 1,
+  "topic": [
+   "Route 53プライベートホストゾーン",
+   "VPC関連付け",
+   "マルチリージョン"
+  ],
+  "gist": "複数リージョンのVPCのリソースに共通サフィックスaws.example.comを割り当てたい。1つのPHZを全VPCに関連付け、全リソースのレコードをそこに作成する。",
+  "chapter": 3
+ },
+ {
+  "no": 142,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "Route 53 Resolver",
+   "アウトバウンドエンドポイント",
+   "デフォルトVPCリゾルバー",
+   "HPC"
+  ],
+  "gist": "EC2ベースDNSがピーク時に限界のため置き換えたい。ResolverのアウトバウンドエンドポイントとオンプレDNSへの転送ルールを使い、ノードはデフォルトVPCリゾルバーを参照して、EC2のDNSサーバーは廃止する。",
+  "chapter": 3
+ },
+ {
+  "no": 143,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "Direct Connect",
+   "MACsec",
+   "CKN/CAK",
+   "KMS"
+  ],
+  "gist": "MACsecキーが漏えいした疑い。新しいCKN/CAKを作成して接続に関連付け、キーを入れ替える。",
+  "chapter": 2
+ },
+ {
+  "no": 144,
+  "answer": "B",
+  "select": 1,
+  "topic": [
+   "Transit Gateway Flow Logs",
+   "CloudWatch Logs",
+   "Lambda",
+   "SNS",
+   "ネットワークACL"
+  ],
+  "gist": "TGWでドロップされたVPCトラフィックを自動遮断する構成。送信元IPを通知に加え、新Lambdaでネットワークスルーの送信元IPを使ってNACLのルールを作成する(サイトの正解)。",
+  "chapter": 6
+ },
+ {
+  "no": 145,
+  "answer": "C",
+  "select": 1,
+  "topic": [
+   "VPCエンドポイント",
+   "Interface endpoint",
+   "Gateway endpoint",
+   "SQS",
+   "S3",
+   "DynamoDB"
+  ],
+  "gist": "プライベートサブネットのEC2がインターネットを経由せずにS3・DynamoDB・SQSを使いたい。SQSはインターフェイスエンドポイント、S3とDynamoDBはゲートウェイエンドポイントを使う。",
+  "chapter": 7
+ },
+ {
+  "no": 146,
+  "answer": "A",
+  "select": 1,
+  "topic": [
+   "VPC IPAM",
+   "IPアドレス枯渇",
+   "CloudWatchアラーム",
+   "SNS"
+  ],
+  "gist": "VPCのIP枯渇を事前に検知したい。IPAMでVPC/サブネットのプールを自動インポートして使用状況を監視し、しきい値でCloudWatchアラーム→SNS通知する。",
+  "chapter": 1
+ }
+]

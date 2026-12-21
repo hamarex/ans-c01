@@ -1,0 +1,1585 @@
+{
+ "chapters": [
+  {
+   "no": 6,
+   "title": "監視・ログ・トラブルシュート",
+   "headingCount": 5,
+   "basePages": 0,
+   "lessons": [
+    {
+     "id": "c06-l01",
+     "title": "VPCフローログ",
+     "sections": [
+      "フローログの基本",
+      "記録されないトラフィック",
+      "レコード形式とカスタムフィールド",
+      "分析方法とコスト設計",
+      "Transit Gateway フローログ"
+     ],
+     "html": "<p>VPC内ENIの<b>IPトラフィックのメタデータ</b>（ペイロードは含まない）を記録する機能。</p>\n<h5>用語</h5><ul><li>ENI=EC2等に付くVPC内の仮想NIC</li>\n<li>CloudWatch Logs=ログの保管・検索サービス</li>\n<li>Data Firehose=ログをS3等へ配信するサービス</li>\n<li>ELB=複数サーバーへ振り分ける負荷分散</li>\n<li>NAT GW=プライベートサブネットの外向き通信用変換</li>\n<li>TGW=VPC/オンプレを束ねる接続ハブ</li></ul>\n<h5>取得範囲と出力先</h5><table><tr><th>項目</th><th>内容</th></tr><tr><td>作成レベル</td><td><b class=\"key\">VPC / サブネット / ENI</b>（上位で作ると配下ENIすべて対象）</td></tr><tr><td>出力先</td><td>CloudWatch Logs / S3 / Data Firehose</td></tr><tr><td>フィルタ</td><td>ACCEPT / REJECT / ALL</td></tr><tr><td>集約間隔</td><td>1分 または 10分（既定10分）</td></tr><tr><td>変更</td><td><b class=\"key\">作成後に設定は変更不可</b>（削除→再作成）</td></tr></table><ul><li>ENIに流れるトラフィックのログ。ELB・NAT GW・TGWアタッチメント・エンドポイントのENIも対象</li>\n<li>パケット本体は見えない → 中身が必要なら<b class=\"key\">Traffic Mirroring</b>（=通信を複製して分析する機能）</li></ul><p>フローログの<b>対象外</b>は頻出。</p><table><tr><th>記録されない通信</th></tr><tr><td><b class=\"key\">Amazon DNSサーバー</b>（VPCリゾルバ）宛のDNS通信（独自DNSサーバー宛は記録される）</td></tr><tr><td>Windowsライセンス認証の通信</td></tr><tr><td>インスタンスメタデータ（169.254.169.254。EC2自身の情報を取る内部API）</td></tr><tr><td>Amazon Time Sync（169.254.169.123。時刻同期サービス）</td></tr><tr><td><b class=\"key\">DHCP</b>（=IP/DNS設定を自動配布する仕組み）トラフィック</td></tr><tr><td>デフォルトVPCルーターの予約IP宛</td></tr><tr><td>VPCエンドポイントのENI ⇔ NLB（=TCP/UDP対応の負荷分散）間の通信</td></tr><tr><td>ミラーリングされたトラフィック</td></tr></table><ul><li>DNSの可視化は<b class=\"key\">Route 53 Resolverクエリログ</b>を使う</li>\n<li>ARP（=IPからMACアドレスを引くL2の仕組み）も対象外（L3以上のIPトラフィックのみ）</li></ul><h5>既定形式（v2）</h5>\n<p>version / account-id / interface-id / srcaddr / dstaddr / srcport / dstport / protocol / packets / bytes / start / end / action / log-status</p>\n<h5>カスタム形式で追加できる主なフィールド</h5><table><tr><th>フィールド</th><th>用途</th></tr><tr><td><b class=\"key\">pkt-srcaddr / pkt-dstaddr</b></td><td>パケット上の本来の送信元/宛先IP。NAT GW・セカンダリIP・EKS Pod（=Kubernetesのコンテナ実行単位）等で元のIPを確認</td></tr><tr><td>vpc-id / subnet-id / instance-id</td><td>どのリソースか特定</td></tr><tr><td><b class=\"key\">tcp-flags</b></td><td>SYN/FIN/RST（=接続開始/終了/強制切断を示すTCPフラグ）。接続確立失敗やRSTの切り分け</td></tr><tr><td>flow-direction / traffic-path</td><td>方向・出口経路（IGW=インターネット出口/VGW=VPN・DX用のVPC側GW/ピアリング等）</td></tr><tr><td>az-id / type</td><td>AZ・IPv4/IPv6</td></tr></table><ul><li><b class=\"trap\">ひっかけ</b>：srcaddr/dstaddr は「ENIのプライマリIP」。NAT GWのENIでは変換後アドレスになる</li>\n<li>EKSのPod間通信は<b class=\"key\">pkt-srcaddr/pkt-dstaddr</b>入りのカスタム形式を、対象ノードのENIに絞って作成</li></ul><h5>出力先ごとの分析</h5><table><tr><th>出力先</th><th>分析</th><th>向き</th></tr><tr><td>CloudWatch Logs</td><td><b class=\"key\">Logs Insights</b>（=ログ検索クエリ機能）でクエリ、メトリクスフィルタ（=ログ内の語を数値化）＋アラーム</td><td>即時検索・アラート</td></tr><tr><td>S3</td><td><b class=\"key\">Athena</b>（=S3をSQLで検索）（パーティション連携）、ライフサイクル（=経過日数で保管クラス変更）で低頻度/Glacier（=長期低価格保管）へ</td><td>長期保管・低コスト</td></tr><tr><td>Data Firehose</td><td>OpenSearch（=検索・可視化エンジン）/外部SIEM（=セキュリティログ統合分析基盤）へ転送</td><td>検索・可視化基盤</td></tr></table><ul><li>長期（例：12か月）保存＋コスト重視 → <b class=\"key\">S3出力＋ライフサイクル</b>＋カスタム形式</li>\n<li>不審通信の送信元特定：拒否リストIP宛の flows を Logs Insights で検索</li>\n<li>NATゲートウェイ使用量増の原因：<b class=\"key\">NAT GWのENI</b>でフローログ → Insights または Athena で上位の送信元/宛先を集計</li>\n<li>旧ポート利用の洗い出し：ダウンタイムなしでフローログを取得しポートで集計</li></ul><p>TGW（=VPC/オンプレを束ねる接続ハブ）を通る通信を記録。VPCフローログだけではTGW内でのドロップが見えないため有効。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>対象</td><td><b class=\"key\">TGW全体 または アタッチメント</b>単位</td></tr><tr><td>出力先</td><td>CloudWatch Logs / S3 / Data Firehose</td></tr><tr><td>主な情報</td><td>送信元・宛先、<b class=\"key\">パケットドロップ数（blackhole等）</b>（blackhole=宛先不明で破棄される経路）、tgw-attachment-id、AZ</td></tr></table><ul><li>ドロップ通信を検知 → CloudWatch Logs → Lambda（=コード実行）→ SNS（=通知配信）通知／NACL（=サブネット単位のFW）自動作成といった自動遮断も可能</li>\n<li>リージョン間は<b class=\"key\">TGWピアリング</b>（=TGW同士のリージョン間接続）＋各リージョンでフローログを有効化</li></ul>",
+     "pages": [
+      {
+       "id": "c06-l01-p01",
+       "title": "フローログの基本",
+       "cont": false,
+       "html": "<p>VPC内ENIの<b>IPトラフィックのメタデータ</b>（ペイロードは含まない）を記録する機能。</p>\n<h5>用語</h5><ul><li>ENI=EC2等に付くVPC内の仮想NIC</li>\n<li>CloudWatch Logs=ログの保管・検索サービス</li>\n<li>Data Firehose=ログをS3等へ配信するサービス</li>\n<li>ELB=複数サーバーへ振り分ける負荷分散</li>\n<li>NAT GW=プライベートサブネットの外向き通信用変換</li>\n<li>TGW=VPC/オンプレを束ねる接続ハブ</li></ul>\n<h5>取得範囲と出力先</h5><table><tr><th>項目</th><th>内容</th></tr><tr><td>作成レベル</td><td><b class=\"key\">VPC / サブネット / ENI</b>（上位で作ると配下ENIすべて対象）</td></tr><tr><td>出力先</td><td>CloudWatch Logs / S3 / Data Firehose</td></tr><tr><td>フィルタ</td><td>ACCEPT / REJECT / ALL</td></tr><tr><td>集約間隔</td><td>1分 または 10分（既定10分）</td></tr><tr><td>変更</td><td><b class=\"key\">作成後に設定は変更不可</b>（削除→再作成）</td></tr></table><ul><li>ENIに流れるトラフィックのログ。ELB・NAT GW・TGWアタッチメント・エンドポイントのENIも対象</li>\n<li>パケット本体は見えない → 中身が必要なら<b class=\"key\">Traffic Mirroring</b>（=通信を複製して分析する機能）</li></ul>",
+       "oxIds": [
+        "c06-ox-001",
+        "c06-ox-002"
+       ]
+      },
+      {
+       "id": "c06-l01-p02",
+       "title": "記録されないトラフィック",
+       "cont": false,
+       "html": "<p>フローログの<b>対象外</b>は頻出。</p><table><tr><th>記録されない通信</th></tr><tr><td><b class=\"key\">Amazon DNSサーバー</b>（VPCリゾルバ）宛のDNS通信（独自DNSサーバー宛は記録される）</td></tr><tr><td>Windowsライセンス認証の通信</td></tr><tr><td>インスタンスメタデータ（169.254.169.254。EC2自身の情報を取る内部API）</td></tr><tr><td>Amazon Time Sync（169.254.169.123。時刻同期サービス）</td></tr><tr><td><b class=\"key\">DHCP</b>（=IP/DNS設定を自動配布する仕組み）トラフィック</td></tr><tr><td>デフォルトVPCルーターの予約IP宛</td></tr><tr><td>VPCエンドポイントのENI ⇔ NLB（=TCP/UDP対応の負荷分散）間の通信</td></tr><tr><td>ミラーリングされたトラフィック</td></tr></table><ul><li>DNSの可視化は<b class=\"key\">Route 53 Resolverクエリログ</b>を使う</li>\n<li>ARP（=IPからMACアドレスを引くL2の仕組み）も対象外（L3以上のIPトラフィックのみ）</li></ul>",
+       "oxIds": [
+        "c06-ox-003"
+       ]
+      },
+      {
+       "id": "c06-l01-p03",
+       "title": "レコード形式とカスタムフィールド",
+       "cont": false,
+       "html": "<h5>既定形式（v2）</h5>\n<p>version / account-id / interface-id / srcaddr / dstaddr / srcport / dstport / protocol / packets / bytes / start / end / action / log-status</p>\n<h5>カスタム形式で追加できる主なフィールド</h5><table><tr><th>フィールド</th><th>用途</th></tr><tr><td><b class=\"key\">pkt-srcaddr / pkt-dstaddr</b></td><td>パケット上の本来の送信元/宛先IP。NAT GW・セカンダリIP・EKS Pod（=Kubernetesのコンテナ実行単位）等で元のIPを確認</td></tr><tr><td>vpc-id / subnet-id / instance-id</td><td>どのリソースか特定</td></tr><tr><td><b class=\"key\">tcp-flags</b></td><td>SYN/FIN/RST（=接続開始/終了/強制切断を示すTCPフラグ）。接続確立失敗やRSTの切り分け</td></tr><tr><td>flow-direction / traffic-path</td><td>方向・出口経路（IGW=インターネット出口/VGW=VPN・DX用のVPC側GW/ピアリング等）</td></tr><tr><td>az-id / type</td><td>AZ・IPv4/IPv6</td></tr></table><ul><li><b class=\"trap\">ひっかけ</b>：srcaddr/dstaddr は「ENIのプライマリIP」。NAT GWのENIでは変換後アドレスになる</li>\n<li>EKSのPod間通信は<b class=\"key\">pkt-srcaddr/pkt-dstaddr</b>入りのカスタム形式を、対象ノードのENIに絞って作成</li></ul>",
+       "oxIds": [
+        "c06-ox-004",
+        "c06-ox-005"
+       ]
+      },
+      {
+       "id": "c06-l01-p04",
+       "title": "分析方法とコスト設計",
+       "cont": false,
+       "html": "<h5>出力先ごとの分析</h5><table><tr><th>出力先</th><th>分析</th><th>向き</th></tr><tr><td>CloudWatch Logs</td><td><b class=\"key\">Logs Insights</b>（=ログ検索クエリ機能）でクエリ、メトリクスフィルタ（=ログ内の語を数値化）＋アラーム</td><td>即時検索・アラート</td></tr><tr><td>S3</td><td><b class=\"key\">Athena</b>（=S3をSQLで検索）（パーティション連携）、ライフサイクル（=経過日数で保管クラス変更）で低頻度/Glacier（=長期低価格保管）へ</td><td>長期保管・低コスト</td></tr><tr><td>Data Firehose</td><td>OpenSearch（=検索・可視化エンジン）/外部SIEM（=セキュリティログ統合分析基盤）へ転送</td><td>検索・可視化基盤</td></tr></table><ul><li>長期（例：12か月）保存＋コスト重視 → <b class=\"key\">S3出力＋ライフサイクル</b>＋カスタム形式</li>\n<li>不審通信の送信元特定：拒否リストIP宛の flows を Logs Insights で検索</li>\n<li>NATゲートウェイ使用量増の原因：<b class=\"key\">NAT GWのENI</b>でフローログ → Insights または Athena で上位の送信元/宛先を集計</li>\n<li>旧ポート利用の洗い出し：ダウンタイムなしでフローログを取得しポートで集計</li></ul>",
+       "oxIds": [
+        "c06-ox-006"
+       ]
+      },
+      {
+       "id": "c06-l01-p05",
+       "title": "Transit Gateway フローログ",
+       "cont": false,
+       "html": "<p>TGW（=VPC/オンプレを束ねる接続ハブ）を通る通信を記録。VPCフローログだけではTGW内でのドロップが見えないため有効。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>対象</td><td><b class=\"key\">TGW全体 または アタッチメント</b>単位</td></tr><tr><td>出力先</td><td>CloudWatch Logs / S3 / Data Firehose</td></tr><tr><td>主な情報</td><td>送信元・宛先、<b class=\"key\">パケットドロップ数（blackhole等）</b>（blackhole=宛先不明で破棄される経路）、tgw-attachment-id、AZ</td></tr></table><ul><li>ドロップ通信を検知 → CloudWatch Logs → Lambda（=コード実行）→ SNS（=通知配信）通知／NACL（=サブネット単位のFW）自動作成といった自動遮断も可能</li>\n<li>リージョン間は<b class=\"key\">TGWピアリング</b>（=TGW同士のリージョン間接続）＋各リージョンでフローログを有効化</li></ul>",
+       "oxIds": [
+        "c06-ox-007"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "c06-l02",
+     "title": "DNS・ファイアウォール・LBのログ",
+     "sections": [
+      "Route 53 Resolverクエリログ",
+      "AWS Network Firewall のログ",
+      "ELBアクセスログ",
+      "ログ選択の整理"
+     ],
+     "html": "<p>VPC内リソースが行った<b class=\"key\">DNSクエリ</b>を記録（<b class=\"key\">VPCリゾルバ経由</b>が対象）。Route 53 Resolver=VPC標準のDNS解決サービス。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>関連付け</td><td>VPC単位。RAM（=リソースの他アカウント共有）で他アカウントのVPCにも共有可</td></tr><tr><td>出力先</td><td>CloudWatch Logs / S3 / Data Firehose（=ログ配信サービス）</td></tr><tr><td>用途</td><td>マルウェアのC2（=攻撃者の遠隔操作サーバー）通信調査、SIEM（=セキュリティログ統合分析基盤）連携（多数のWorkSpaces=クラウド仮想デスクトップの通信把握など）</td></tr></table><ul><li>フローログでは見えない<b class=\"key\">DNS通信の可視化</b>はクエリログ</li>\n<li>パブリックホストゾーン（=インターネット公開用のDNSレコード群）のクエリ数は CloudWatch の <b class=\"key\">AWS/Route53 名前空間の DNSQueries</b></li>\n<li>パブリックゾーンのクエリログはCloudWatch Logs（us-east-1）へ出力</li></ul><p>AWS Network Firewall（=VPC向けのマネージドFW）のログは2種類。<b>両方有効化</b>しないと全体像が取れない。</p><table><tr><th>ログ種別</th><th>内容</th></tr><tr><td><b class=\"key\">アラートログ</b></td><td>アクションが alert / drop / reject のルールに一致した通信</td></tr><tr><td><b class=\"key\">フローログ</b></td><td>ファイアウォールを通過した全トラフィック（Netflow=通信フロー記録の標準形式）</td></tr></table><ul><li>出力先：S3 / CloudWatch Logs / Data Firehose</li>\n<li>OpenSearch（=検索・分析エンジン）へ最短で届ける → <b class=\"key\">Data Firehose</b>（=ログ配信サービス。宛先OpenSearch）を作成し、ログ送信先に指定</li>\n<li>全通信の監査＋アラート → アラートログとフローログの両方を出力</li></ul><p>L7の詳細（URL・ステータス・遅延・クライアントIP）は<b>ELBアクセスログ</b>で取る（ELB=負荷分散サービス）。フローログにはL7情報がない。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>ALB（=HTTP対応の負荷分散）</td><td>アクセスログを<b class=\"key\">S3</b>へ出力（CloudWatch Logs直接出力は不可）</td></tr><tr><td>主な項目</td><td>client:port、target:port、各処理時間、elb_status_code、target_status_code、user_agent、request、error_reason</td></tr><tr><td>分析</td><td><b class=\"key\">Athena</b>でS3上のログをSQL検索</td></tr><tr><td>Lambdaターゲット</td><td>同様にS3へ。エラーはAthenaで検索</td></tr><tr><td>NLB（=TCP/UDP対応の負荷分散）</td><td>アクセスログは<b class=\"key\">TLSリスナーのみ</b>（リスナー=待受設定）対象（S3）</td></tr></table><ul><li>WAF（=Webアプリ攻撃を防ぐFW）が検知した攻撃の分析は本来<b class=\"key\">WAFログ</b>（CloudWatch Logs/S3/Firehose、ログ名は aws-waf-logs- 始まり）が自然</li></ul><p>「何を見たいか」で選ぶ。</p><table><tr><th>見たいもの</th><th>使うもの</th></tr><tr><td>IP/ポート単位の通信可否・量</td><td><b class=\"key\">VPCフローログ</b></td></tr><tr><td>DNSクエリ</td><td><b class=\"key\">Resolverクエリログ</b></td></tr><tr><td>HTTPパス・ステータス</td><td><b class=\"key\">ALBアクセスログ</b></td></tr><tr><td>ペイロード（パケット中身）</td><td><b class=\"key\">Traffic Mirroring</b>（=通信を複製して分析）</td></tr><tr><td>APIによる設定変更の履歴</td><td>CloudTrail（=API操作の記録）</td></tr><tr><td>設定の変更履歴・準拠</td><td>AWS Config（=設定の記録・準拠評価）</td></tr><tr><td>脅威検知</td><td>GuardDuty（=ログ分析型の脅威検知）</td></tr></table><ul><li>GuardDutyはフローログ/DNSログ/CloudTrailを<b class=\"key\">独立して取得</b>・分析する（自前でフローログを有効にする必要なし）</li></ul>",
+     "pages": [
+      {
+       "id": "c06-l02-p01",
+       "title": "Route 53 Resolverクエリログ",
+       "cont": false,
+       "html": "<p>VPC内リソースが行った<b class=\"key\">DNSクエリ</b>を記録（<b class=\"key\">VPCリゾルバ経由</b>が対象）。Route 53 Resolver=VPC標準のDNS解決サービス。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>関連付け</td><td>VPC単位。RAM（=リソースの他アカウント共有）で他アカウントのVPCにも共有可</td></tr><tr><td>出力先</td><td>CloudWatch Logs / S3 / Data Firehose（=ログ配信サービス）</td></tr><tr><td>用途</td><td>マルウェアのC2（=攻撃者の遠隔操作サーバー）通信調査、SIEM（=セキュリティログ統合分析基盤）連携（多数のWorkSpaces=クラウド仮想デスクトップの通信把握など）</td></tr></table><ul><li>フローログでは見えない<b class=\"key\">DNS通信の可視化</b>はクエリログ</li>\n<li>パブリックホストゾーン（=インターネット公開用のDNSレコード群）のクエリ数は CloudWatch の <b class=\"key\">AWS/Route53 名前空間の DNSQueries</b></li>\n<li>パブリックゾーンのクエリログはCloudWatch Logs（us-east-1）へ出力</li></ul>",
+       "oxIds": [
+        "c06-ox-008"
+       ]
+      },
+      {
+       "id": "c06-l02-p02",
+       "title": "AWS Network Firewall のログ",
+       "cont": false,
+       "html": "<p>AWS Network Firewall（=VPC向けのマネージドFW）のログは2種類。<b>両方有効化</b>しないと全体像が取れない。</p><table><tr><th>ログ種別</th><th>内容</th></tr><tr><td><b class=\"key\">アラートログ</b></td><td>アクションが alert / drop / reject のルールに一致した通信</td></tr><tr><td><b class=\"key\">フローログ</b></td><td>ファイアウォールを通過した全トラフィック（Netflow=通信フロー記録の標準形式）</td></tr></table><ul><li>出力先：S3 / CloudWatch Logs / Data Firehose</li>\n<li>OpenSearch（=検索・分析エンジン）へ最短で届ける → <b class=\"key\">Data Firehose</b>（=ログ配信サービス。宛先OpenSearch）を作成し、ログ送信先に指定</li>\n<li>全通信の監査＋アラート → アラートログとフローログの両方を出力</li></ul>",
+       "oxIds": [
+        "c06-ox-009"
+       ]
+      },
+      {
+       "id": "c06-l02-p03",
+       "title": "ELBアクセスログ",
+       "cont": false,
+       "html": "<p>L7の詳細（URL・ステータス・遅延・クライアントIP）は<b>ELBアクセスログ</b>で取る（ELB=負荷分散サービス）。フローログにはL7情報がない。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>ALB（=HTTP対応の負荷分散）</td><td>アクセスログを<b class=\"key\">S3</b>へ出力（CloudWatch Logs直接出力は不可）</td></tr><tr><td>主な項目</td><td>client:port、target:port、各処理時間、elb_status_code、target_status_code、user_agent、request、error_reason</td></tr><tr><td>分析</td><td><b class=\"key\">Athena</b>でS3上のログをSQL検索</td></tr><tr><td>Lambdaターゲット</td><td>同様にS3へ。エラーはAthenaで検索</td></tr><tr><td>NLB（=TCP/UDP対応の負荷分散）</td><td>アクセスログは<b class=\"key\">TLSリスナーのみ</b>（リスナー=待受設定）対象（S3）</td></tr></table><ul><li>WAF（=Webアプリ攻撃を防ぐFW）が検知した攻撃の分析は本来<b class=\"key\">WAFログ</b>（CloudWatch Logs/S3/Firehose、ログ名は aws-waf-logs- 始まり）が自然</li></ul>",
+       "oxIds": [
+        "c06-ox-010",
+        "c06-ox-011"
+       ]
+      },
+      {
+       "id": "c06-l02-p04",
+       "title": "ログ選択の整理",
+       "cont": false,
+       "html": "<p>「何を見たいか」で選ぶ。</p><table><tr><th>見たいもの</th><th>使うもの</th></tr><tr><td>IP/ポート単位の通信可否・量</td><td><b class=\"key\">VPCフローログ</b></td></tr><tr><td>DNSクエリ</td><td><b class=\"key\">Resolverクエリログ</b></td></tr><tr><td>HTTPパス・ステータス</td><td><b class=\"key\">ALBアクセスログ</b></td></tr><tr><td>ペイロード（パケット中身）</td><td><b class=\"key\">Traffic Mirroring</b>（=通信を複製して分析）</td></tr><tr><td>APIによる設定変更の履歴</td><td>CloudTrail（=API操作の記録）</td></tr><tr><td>設定の変更履歴・準拠</td><td>AWS Config（=設定の記録・準拠評価）</td></tr><tr><td>脅威検知</td><td>GuardDuty（=ログ分析型の脅威検知）</td></tr></table><ul><li>GuardDutyはフローログ/DNSログ/CloudTrailを<b class=\"key\">独立して取得</b>・分析する（自前でフローログを有効にする必要なし）</li></ul>",
+       "oxIds": [
+        "c06-ox-012"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "c06-l03",
+     "title": "Traffic Mirroring・経路分析",
+     "sections": [
+      "Traffic Mirroring の仕組み",
+      "Traffic Mirroring の設計・トラブル",
+      "VPC Reachability Analyzer",
+      "Network Manager とルート分析"
+     ],
+     "html": "<p>ENI（=VPC内の仮想NIC）のトラフィックを<b>コピー</b>して別ターゲットへ送り、ペイロードまで分析する。</p><table><tr><th>要素</th><th>内容</th></tr><tr><td>ソース</td><td>ENI（Nitroインスタンス等。Nitro=AWSの仮想化基盤）。複数指定可</td></tr><tr><td>ターゲット</td><td>ENI / <b class=\"key\">NLB</b>（=TCP/UDP負荷分散） / Gateway Load Balancerエンドポイント（GWLB=検査機器向け負荷分散への接続口）</td></tr><tr><td>フィルタ</td><td>方向・プロトコル・CIDR・ポートで絞る</td></tr><tr><td>転送方式</td><td><b class=\"key\">VXLAN（UDP 4789）</b>でカプセル化（VXLAN=パケットをUDPで包んで運ぶ方式）</td></tr><tr><td>パケット長</td><td>truncate可（先頭Nバイトのみ）</td></tr></table><ul><li>別VPC・別アカウントのターゲットへも送れる（ピアリング=VPC間1対1接続/TGW=接続ハブ経由、RAM=リソース共有）→ 本番にログインさせずベンダー調査</li>\n<li>ミラーされたパケットは<b class=\"key\">フローログに記録されない</b></li></ul><h5>ターゲット選択</h5><table><tr><th>ターゲット</th><th>特徴</th></tr><tr><td>ENI</td><td>単一ツール。スケール/冗長なし</td></tr><tr><td><b class=\"key\">NLB</b></td><td>ASG（=台数自動増減）配下の分析ツールで<b class=\"key\">スケール・高可用</b>。UDPリスナー(4789)必須</td></tr><tr><td>GWLBエンドポイント（=検査機器向け負荷分散への接続口）</td><td>アプライアンス型ツールへ</td></tr></table><h5>届かない/欠落するとき</h5>\n<ul><li>NLBにUDPリスナー・SG（=インスタンス単位FW）/NACL（=サブネット単位FW）でUDP 4789許可があるか</li>\n<li><b class=\"key\">IAM権限</b>（IAM=AWSの権限管理）不備でセッション作成できていない</li>\n<li>急増時はNLBやターゲットの<b class=\"key\">ウォームアップ/容量不足</b>で一部ドロップ</li>\n<li>ミラートラフィックはソースENIの帯域を消費する</li></ul>\n<p>例：EC2発のTCP通信の先頭8バイトまで取得→ ソースにEC2、パケット長を制限して送信し、CloudWatch Logs等で分析（<b class=\"trap\">ひっかけ</b>：フローログではペイロード不可）。</p><p>送信元〜宛先の<b>設定ベース</b>の到達性分析。<b>実パケットは送らない</b>。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>対象</td><td>EC2/ENI/IGW（=インターネット出口）/VGW（=VPN・DX用のVPC側GW）/TGWアタッチメント（=TGWへの接続）/ピアリング/エンドポイント/ALB・NLB 等</td></tr><tr><td>評価</td><td>ルートテーブル・SG（=インスタンス単位FW）・NACL（=サブネット単位FW）・TGWルート等</td></tr><tr><td>結果</td><td>到達可（Reachable）/不可。不可なら<b class=\"key\">阻害コンポーネント</b>を表示</td></tr><tr><td>範囲</td><td>同一リージョン、Organizations（=複数アカウント統合管理）連携でクロスアカウント可</td></tr></table><ul><li>変更のたびに自動検証：<b class=\"key\">EventBridge</b>（=イベント中継サービス）（SG/NACL/ルート変更イベント）→ Lambda（=コード実行）で分析開始 → 失敗なら<b class=\"key\">SNS</b>（=通知配信）通知</li>\n<li>到達可でも実通信はOSファイアウォールやアプリ設定で失敗し得る（<b class=\"trap\">ひっかけ</b>：VPC設定のみ評価）</li></ul><p><b>Network Manager</b>はTGW（=VPC/オンプレを束ねる接続ハブ）を含むグローバルネットワークの可視化・監視基盤。</p><table><tr><th>機能</th><th>内容</th></tr><tr><td><b class=\"key\">ルートアナライザー</b></td><td>TGWルートテーブル上の送信元→宛先の経路を分析（消えたルート/ブラックホール（=行き先なしで破棄される経路）特定）。SG/NACLは対象外</td></tr><tr><td><b class=\"key\">インフラストラクチャパフォーマンス</b></td><td>リージョン/AZ間レイテンシを<b class=\"key\">CloudWatchへ公開</b>（長期収集）</td></tr><tr><td>イベント</td><td>トポロジー変更・ルート変更・BGP（=経路情報交換プロトコル）ルート更新を<b class=\"key\">EventBridge</b>（=イベント中継サービス）へ</td></tr><tr><td>トポロジー</td><td>TGW・DX（=専用線接続）・VPN（=暗号化接続）・SD-WAN（=ソフト制御の拠点間WAN）を一元表示</td></tr></table><h5>TGW越しの疎通不可の切り分け順</h5>\n<ul><li>① ルートアナライザー/Reachability AnalyzerでTGW・VPCのルートを確認</li>\n<li>② VPCルートテーブル（TGW向け）・TGWルート伝播/関連付け</li>\n<li>③ <b class=\"key\">フローログのREJECT</b>でSG/NACLを確認</li></ul>\n<ul><li>DX経由の新規ルート広告の通知 → Network ManagerイベントをEventBridge/CloudWatch経由で通知</li></ul>",
+     "pages": [
+      {
+       "id": "c06-l03-p01",
+       "title": "Traffic Mirroring の仕組み",
+       "cont": false,
+       "html": "<p>ENI（=VPC内の仮想NIC）のトラフィックを<b>コピー</b>して別ターゲットへ送り、ペイロードまで分析する。</p><table><tr><th>要素</th><th>内容</th></tr><tr><td>ソース</td><td>ENI（Nitroインスタンス等。Nitro=AWSの仮想化基盤）。複数指定可</td></tr><tr><td>ターゲット</td><td>ENI / <b class=\"key\">NLB</b>（=TCP/UDP負荷分散） / Gateway Load Balancerエンドポイント（GWLB=検査機器向け負荷分散への接続口）</td></tr><tr><td>フィルタ</td><td>方向・プロトコル・CIDR・ポートで絞る</td></tr><tr><td>転送方式</td><td><b class=\"key\">VXLAN（UDP 4789）</b>でカプセル化（VXLAN=パケットをUDPで包んで運ぶ方式）</td></tr><tr><td>パケット長</td><td>truncate可（先頭Nバイトのみ）</td></tr></table><ul><li>別VPC・別アカウントのターゲットへも送れる（ピアリング=VPC間1対1接続/TGW=接続ハブ経由、RAM=リソース共有）→ 本番にログインさせずベンダー調査</li>\n<li>ミラーされたパケットは<b class=\"key\">フローログに記録されない</b></li></ul>",
+       "oxIds": [
+        "c06-ox-013"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/all.puml>\n!include <awslib/NetworkingContentDelivery/all.puml>\nrectangle \"本番VPC\" {\n  EC2(src, \"ミラーソース\\n(Nitro EC2のENI)\", \" \")\n}\nrectangle \"監視VPC / 監視アカウント\" {\n  ElasticLoadBalancingNetworkLoadBalancer(nlb, \"NLB\\nUDP 4789リスナー\", \" \")\n  EC2(tool1, \"分析ツール(ASG)\", \" \")\n  EC2(tool2, \"分析ツール(ASG)\", \" \")\n}\nsrc -right-> nlb : VXLAN (UDP 4789)\nnlb --> tool1\nnlb --> tool2\n@enduml"
+      },
+      {
+       "id": "c06-l03-p02",
+       "title": "Traffic Mirroring の設計・トラブル",
+       "cont": false,
+       "html": "<h5>ターゲット選択</h5><table><tr><th>ターゲット</th><th>特徴</th></tr><tr><td>ENI</td><td>単一ツール。スケール/冗長なし</td></tr><tr><td><b class=\"key\">NLB</b></td><td>ASG（=台数自動増減）配下の分析ツールで<b class=\"key\">スケール・高可用</b>。UDPリスナー(4789)必須</td></tr><tr><td>GWLBエンドポイント（=検査機器向け負荷分散への接続口）</td><td>アプライアンス型ツールへ</td></tr></table><h5>届かない/欠落するとき</h5>\n<ul><li>NLBにUDPリスナー・SG（=インスタンス単位FW）/NACL（=サブネット単位FW）でUDP 4789許可があるか</li>\n<li><b class=\"key\">IAM権限</b>（IAM=AWSの権限管理）不備でセッション作成できていない</li>\n<li>急増時はNLBやターゲットの<b class=\"key\">ウォームアップ/容量不足</b>で一部ドロップ</li>\n<li>ミラートラフィックはソースENIの帯域を消費する</li></ul>\n<p>例：EC2発のTCP通信の先頭8バイトまで取得→ ソースにEC2、パケット長を制限して送信し、CloudWatch Logs等で分析（<b class=\"trap\">ひっかけ</b>：フローログではペイロード不可）。</p>",
+       "oxIds": [
+        "c06-ox-014"
+       ]
+      },
+      {
+       "id": "c06-l03-p03",
+       "title": "VPC Reachability Analyzer",
+       "cont": false,
+       "html": "<p>送信元〜宛先の<b>設定ベース</b>の到達性分析。<b>実パケットは送らない</b>。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>対象</td><td>EC2/ENI/IGW（=インターネット出口）/VGW（=VPN・DX用のVPC側GW）/TGWアタッチメント（=TGWへの接続）/ピアリング/エンドポイント/ALB・NLB 等</td></tr><tr><td>評価</td><td>ルートテーブル・SG（=インスタンス単位FW）・NACL（=サブネット単位FW）・TGWルート等</td></tr><tr><td>結果</td><td>到達可（Reachable）/不可。不可なら<b class=\"key\">阻害コンポーネント</b>を表示</td></tr><tr><td>範囲</td><td>同一リージョン、Organizations（=複数アカウント統合管理）連携でクロスアカウント可</td></tr></table><ul><li>変更のたびに自動検証：<b class=\"key\">EventBridge</b>（=イベント中継サービス）（SG/NACL/ルート変更イベント）→ Lambda（=コード実行）で分析開始 → 失敗なら<b class=\"key\">SNS</b>（=通知配信）通知</li>\n<li>到達可でも実通信はOSファイアウォールやアプリ設定で失敗し得る（<b class=\"trap\">ひっかけ</b>：VPC設定のみ評価）</li></ul>",
+       "oxIds": [
+        "c06-ox-015",
+        "c06-ox-016"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/all.puml>\n!include <awslib/NetworkingContentDelivery/all.puml>\nVPCInternetGateway(igw, \"IGW\", \" \")\nEC2(ec2, \"EC2 (宛先)\", \" \")\nrectangle \"Reachability Analyzer\\n(設定を解析・パケット非送信)\" as ra\nra .right.> igw : 送信元\nra .right.> ec2 : 宛先:443\nigw -right-> ec2 : SG/NACL/ルートを評価\n@enduml"
+      },
+      {
+       "id": "c06-l03-p04",
+       "title": "Network Manager とルート分析",
+       "cont": false,
+       "html": "<p><b>Network Manager</b>はTGW（=VPC/オンプレを束ねる接続ハブ）を含むグローバルネットワークの可視化・監視基盤。</p><table><tr><th>機能</th><th>内容</th></tr><tr><td><b class=\"key\">ルートアナライザー</b></td><td>TGWルートテーブル上の送信元→宛先の経路を分析（消えたルート/ブラックホール（=行き先なしで破棄される経路）特定）。SG/NACLは対象外</td></tr><tr><td><b class=\"key\">インフラストラクチャパフォーマンス</b></td><td>リージョン/AZ間レイテンシを<b class=\"key\">CloudWatchへ公開</b>（長期収集）</td></tr><tr><td>イベント</td><td>トポロジー変更・ルート変更・BGP（=経路情報交換プロトコル）ルート更新を<b class=\"key\">EventBridge</b>（=イベント中継サービス）へ</td></tr><tr><td>トポロジー</td><td>TGW・DX（=専用線接続）・VPN（=暗号化接続）・SD-WAN（=ソフト制御の拠点間WAN）を一元表示</td></tr></table><h5>TGW越しの疎通不可の切り分け順</h5>\n<ul><li>① ルートアナライザー/Reachability AnalyzerでTGW・VPCのルートを確認</li>\n<li>② VPCルートテーブル（TGW向け）・TGWルート伝播/関連付け</li>\n<li>③ <b class=\"key\">フローログのREJECT</b>でSG/NACLを確認</li></ul>\n<ul><li>DX経由の新規ルート広告の通知 → Network ManagerイベントをEventBridge/CloudWatch経由で通知</li></ul>",
+       "oxIds": [
+        "c06-ox-017"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "c06-l04",
+     "title": "CloudWatch・Config・自動修復",
+     "sections": [
+      "NAT ゲートウェイのメトリクス",
+      "Direct Connect・VPN のメトリクス",
+      "AWS Config と EventBridge",
+      "検知・通知・自動化パターン"
+     ],
+     "html": "<p>NAT GW（=プライベートサブネットの外向き通信用変換）の状態をCloudWatch（=監視サービス。AWS/NATGateway）で確認。</p><table><tr><th>メトリクス</th><th>意味・対処</th></tr><tr><td><b class=\"key\">ErrorPortAllocation</b></td><td>送信元ポート割当失敗（同一宛先への大量接続）→ NAT GWの分割/IP追加</td></tr><tr><td><b class=\"key\">IdleTimeoutCount</b></td><td>アイドルタイムアウトで切れた接続数</td></tr><tr><td>PacketsDropCount</td><td>ドロップ（NAT GW障害の兆候）</td></tr><tr><td>ActiveConnectionCount / ConnectionAttemptCount</td><td>接続数</td></tr><tr><td>BytesOutToDestination 等</td><td>転送量</td></tr></table><ul><li>アイドルタイムアウト：TCP <b class=\"key\">350秒</b>、UDP 120秒。切断後はRST（=TCP強制切断）が返る → インスタンス側で<b class=\"key\">TCPキープアライブ</b>（=無通信時の生存確認。350秒未満）</li>\n<li>同一宛先(IP/ポート/プロトコル)への同時接続は<b class=\"key\">1つのNAT IPあたり約55,000</b>が上限。UDP含め超えるとポート枯渇</li>\n<li>対策：セカンダリEIP（=追加の固定パブリックIP）の追加、宛先分散、NAT GWをサブネット単位に分割</li></ul><h5>Direct Connect=専用線接続（CloudWatch）</h5><table><tr><th>粒度</th><th>主なメトリクス</th></tr><tr><td>接続</td><td>ConnectionState、ConnectionBpsEgress/Ingress、ConnectionLightLevelTx/Rx、ConnectionErrorCount</td></tr><tr><td><b class=\"key\">VIF</b>（=専用線上の論理接続）</td><td>VirtualInterfaceBpsEgress/Ingress、VirtualInterfacePpsEgress/Ingress</td></tr><tr><td>LAG（=複数回線の束ね）</td><td>LAG単位の状態/アクティブ接続数</td></tr></table><ul><li>どの事業部(BU)が帯域を使っているか → <b class=\"key\">VIFごとのメトリクス</b>で比較して特定</li></ul>\n<h5>Site-to-Site VPN（=インターネット経由の暗号化接続）</h5>\n<ul><li><b class=\"key\">TunnelState</b>（0=DOWN/1=UP）、TunnelDataIn/Out</li>\n<li>トンネルのIKE（=鍵交換）/DPD（=対向の死活監視）ログを<b class=\"key\">CloudWatch Logsへ出力</b>可能</li>\n<li>ルート有無の監視は別途（Lambdaでルートテーブル確認＋CloudWatchでトンネル状態）</li></ul><p>Configは<b>設定の記録・準拠評価・変更履歴</b>。リアルタイム遮断ではなく<b>検知→修復</b>。</p><table><tr><th>要素</th><th>内容</th></tr><tr><td>マネージドルール</td><td>vpc-flow-logs-enabled、<b class=\"key\">internet-gateway-authorized-vpc-only</b> 等</td></tr><tr><td>カスタムルール</td><td>Lambda（=コード実行） / CloudFormation Guard（=ポリシー記述言語）</td></tr><tr><td>自動修復</td><td><b class=\"key\">Systems Manager Automation</b>（=運用手順の自動実行）ランブックを実行</td></tr><tr><td>組織展開</td><td>Organizations（=複数アカウント統合管理）で<b class=\"key\">全アカウントへルール配布</b>・コンフォーマンスパック（=ルールの一括セット）</td></tr></table><ul><li>新規VPCにフローログを強制 → 組織ルール＋自動修復（S3宛フローログ作成）</li>\n<li>IGW向けデフォルトルート追加の通知 → Configルール → <b class=\"key\">EventBridge → SNS</b>（EventBridge=イベント中継、SNS=通知配信）</li>\n<li>SG変更でダウンタイム再発防止 → Config＋Automationで自動修復（GuardDuty=脅威検知は設定不一致検知に不向き）</li>\n<li>NAT GW作成を検知して削除 → Configカスタムルール＋SSM（=Systems Manager）Automation（準拠履歴も残る）</li></ul><h5>パターン集</h5><table><tr><th>要件</th><th>構成</th></tr><tr><td>API操作を契機に処理</td><td><b class=\"key\">CloudTrail → EventBridge</b>（CloudTrail=API操作履歴、EventBridge=イベント中継） → Lambda/SNS</td></tr><tr><td>設定逸脱の修復</td><td><b class=\"key\">Config ルール → Automation</b></td></tr><tr><td>TGWドロップの遮断</td><td>TGWフローログ → Logs → Lambda → NACL更新＋SNS</td></tr><tr><td>経路変更/BGP通知</td><td>Network Manager → EventBridge → SNS</td></tr><tr><td>インターネット健全性</td><td><b class=\"key\">CloudWatch Internet Monitor</b>（=ユーザー向けインターネット経路の健全性監視。EventBridgeへ配信、API宛先=外部HTTP APIへの送信設定で外部ツール連携）</td></tr></table><ul><li>CloudTrailはAPI履歴。通信そのものは見えない。例：IGW向けデフォルトルート追加の通知は、管理イベント（=リソース操作系のAPI記録） CreateRoute／ReplaceRoute（0.0.0.0/0かつigw-宛て）をEventBridgeのイベントパターンで検知→SNS</li>\n<li>EventBridgeは<b class=\"key\">イベント駆動</b>、CloudWatchアラームは<b class=\"key\">メトリクス閾値</b>が起点</li></ul>",
+     "pages": [
+      {
+       "id": "c06-l04-p01",
+       "title": "NAT ゲートウェイのメトリクス",
+       "cont": false,
+       "html": "<p>NAT GW（=プライベートサブネットの外向き通信用変換）の状態をCloudWatch（=監視サービス。AWS/NATGateway）で確認。</p><table><tr><th>メトリクス</th><th>意味・対処</th></tr><tr><td><b class=\"key\">ErrorPortAllocation</b></td><td>送信元ポート割当失敗（同一宛先への大量接続）→ NAT GWの分割/IP追加</td></tr><tr><td><b class=\"key\">IdleTimeoutCount</b></td><td>アイドルタイムアウトで切れた接続数</td></tr><tr><td>PacketsDropCount</td><td>ドロップ（NAT GW障害の兆候）</td></tr><tr><td>ActiveConnectionCount / ConnectionAttemptCount</td><td>接続数</td></tr><tr><td>BytesOutToDestination 等</td><td>転送量</td></tr></table><ul><li>アイドルタイムアウト：TCP <b class=\"key\">350秒</b>、UDP 120秒。切断後はRST（=TCP強制切断）が返る → インスタンス側で<b class=\"key\">TCPキープアライブ</b>（=無通信時の生存確認。350秒未満）</li>\n<li>同一宛先(IP/ポート/プロトコル)への同時接続は<b class=\"key\">1つのNAT IPあたり約55,000</b>が上限。UDP含め超えるとポート枯渇</li>\n<li>対策：セカンダリEIP（=追加の固定パブリックIP）の追加、宛先分散、NAT GWをサブネット単位に分割</li></ul>",
+       "oxIds": [
+        "c06-ox-018",
+        "c06-ox-019"
+       ]
+      },
+      {
+       "id": "c06-l04-p02",
+       "title": "Direct Connect・VPN のメトリクス",
+       "cont": false,
+       "html": "<h5>Direct Connect=専用線接続（CloudWatch）</h5><table><tr><th>粒度</th><th>主なメトリクス</th></tr><tr><td>接続</td><td>ConnectionState、ConnectionBpsEgress/Ingress、ConnectionLightLevelTx/Rx、ConnectionErrorCount</td></tr><tr><td><b class=\"key\">VIF</b>（=専用線上の論理接続）</td><td>VirtualInterfaceBpsEgress/Ingress、VirtualInterfacePpsEgress/Ingress</td></tr><tr><td>LAG（=複数回線の束ね）</td><td>LAG単位の状態/アクティブ接続数</td></tr></table><ul><li>どの事業部(BU)が帯域を使っているか → <b class=\"key\">VIFごとのメトリクス</b>で比較して特定</li></ul>\n<h5>Site-to-Site VPN（=インターネット経由の暗号化接続）</h5>\n<ul><li><b class=\"key\">TunnelState</b>（0=DOWN/1=UP）、TunnelDataIn/Out</li>\n<li>トンネルのIKE（=鍵交換）/DPD（=対向の死活監視）ログを<b class=\"key\">CloudWatch Logsへ出力</b>可能</li>\n<li>ルート有無の監視は別途（Lambdaでルートテーブル確認＋CloudWatchでトンネル状態）</li></ul>",
+       "oxIds": [
+        "c06-ox-020"
+       ]
+      },
+      {
+       "id": "c06-l04-p03",
+       "title": "AWS Config と EventBridge",
+       "cont": false,
+       "html": "<p>Configは<b>設定の記録・準拠評価・変更履歴</b>。リアルタイム遮断ではなく<b>検知→修復</b>。</p><table><tr><th>要素</th><th>内容</th></tr><tr><td>マネージドルール</td><td>vpc-flow-logs-enabled、<b class=\"key\">internet-gateway-authorized-vpc-only</b> 等</td></tr><tr><td>カスタムルール</td><td>Lambda（=コード実行） / CloudFormation Guard（=ポリシー記述言語）</td></tr><tr><td>自動修復</td><td><b class=\"key\">Systems Manager Automation</b>（=運用手順の自動実行）ランブックを実行</td></tr><tr><td>組織展開</td><td>Organizations（=複数アカウント統合管理）で<b class=\"key\">全アカウントへルール配布</b>・コンフォーマンスパック（=ルールの一括セット）</td></tr></table><ul><li>新規VPCにフローログを強制 → 組織ルール＋自動修復（S3宛フローログ作成）</li>\n<li>IGW向けデフォルトルート追加の通知 → Configルール → <b class=\"key\">EventBridge → SNS</b>（EventBridge=イベント中継、SNS=通知配信）</li>\n<li>SG変更でダウンタイム再発防止 → Config＋Automationで自動修復（GuardDuty=脅威検知は設定不一致検知に不向き）</li>\n<li>NAT GW作成を検知して削除 → Configカスタムルール＋SSM（=Systems Manager）Automation（準拠履歴も残る）</li></ul>",
+       "oxIds": [
+        "c06-ox-021"
+       ]
+      },
+      {
+       "id": "c06-l04-p04",
+       "title": "検知・通知・自動化パターン",
+       "cont": false,
+       "html": "<h5>パターン集</h5><table><tr><th>要件</th><th>構成</th></tr><tr><td>API操作を契機に処理</td><td><b class=\"key\">CloudTrail → EventBridge</b>（CloudTrail=API操作履歴、EventBridge=イベント中継） → Lambda/SNS</td></tr><tr><td>設定逸脱の修復</td><td><b class=\"key\">Config ルール → Automation</b></td></tr><tr><td>TGWドロップの遮断</td><td>TGWフローログ → Logs → Lambda → NACL更新＋SNS</td></tr><tr><td>経路変更/BGP通知</td><td>Network Manager → EventBridge → SNS</td></tr><tr><td>インターネット健全性</td><td><b class=\"key\">CloudWatch Internet Monitor</b>（=インターネット経路の健全性監視）。EventBridgeへ配信し、API宛先で外部ツールへ連携</td></tr></table><ul><li>CloudTrailはAPI履歴。通信そのものは見えない。例：IGW向けデフォルトルート追加の通知は、管理イベント（=リソース操作系のAPI記録） CreateRoute／ReplaceRoute（0.0.0.0/0かつigw-宛て）をEventBridgeのイベントパターンで検知→SNS</li>\n<li>EventBridgeは<b class=\"key\">イベント駆動</b>、CloudWatchアラームは<b class=\"key\">メトリクス閾値</b>が起点</li></ul>",
+       "oxIds": [
+        "c06-ox-022"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/all.puml>\n!include <awslib/ApplicationIntegration/SimpleNotificationService.puml>\n!include <awslib/ManagementGovernance/all.puml>\nrectangle \"各アカウント\" as acc\nCloudWatch(cw, \"EventBridge /\\nCloudWatch\", \" \")\nLambda(fn, \"Lambda\\n(Reachability Analyzer実行)\", \" \")\nSimpleNotificationService(sns, \"SNS 通知\", \" \")\nacc -right-> cw : SG/NACL/ルート変更\\n(CloudTrail経由)\ncw -right-> fn\nfn -right-> sns : 失敗時\n@enduml"
+      }
+     ]
+    },
+    {
+     "id": "c06-l05",
+     "title": "ハイブリッド接続のトラブルシュート",
+     "sections": [
+      "Direct Connect VIFダウンの切り分け",
+      "VPN・MTU・性能のトラブル"
+     ],
+     "html": "<p>VIF（=専用線上の論理接続）がダウンしたら下位レイヤーから順に確認。</p><table><tr><th>層</th><th>確認点</th></tr><tr><td>L1</td><td>物理接続UP、ライトレベル（=光信号の強さ）、ポート/光</td></tr><tr><td>L2</td><td><b class=\"key\">VLANタグ</b>（=論理回線の識別番号）一致、<b class=\"key\">ARPテーブル</b>（=IPとMACの対応表）にAWS側MAC</td></tr><tr><td>L3</td><td>サブインターフェースの<b class=\"key\">IP/マスク</b>、Peer IP（=AWS側の対向IP）にping</td></tr><tr><td>BGP（=経路情報交換プロトコル）</td><td><b class=\"key\">TCP 179</b>（=BGP用ポート）の疎通、ASN（=自律システム番号）、MD5キー（=BGP認証鍵）、アドバタイズ範囲</td></tr></table><ul><li>物理UP＋ARPも見えるのにVIFがDOWN → <b class=\"key\">TCP 179がブロック</b>（顧客ルーターのACL/FW）が原因</li>\n<li>Peer IPにpingできない → サブIF IP/マスク・VLAN・ARPを確認</li>\n<li>冗長はBFD（=リンク障害の高速検知）で高速検出</li></ul><h5>Site-to-Site VPN</h5>\n<ul><li>トンネル不成立 → <b class=\"key\">カスタマーゲートウェイ側のログ</b>（CGW=オンプレ側VPN機器）でIKE（=鍵交換）/IPsec（=暗号化）の不一致を確認</li>\n<li>VPNトンネルオプションで、CGWが対応する<b class=\"key\">フェーズ1/2パラメータに限定</b>して合わせる</li></ul>\n<h5>MTU（=1パケットの最大サイズ）・大容量転送の失敗</h5>\n<ul><li>ジャンボフレーム(=MTU 9001の大型パケット)は<b class=\"key\">VPC内・同一リージョンのピアリング等</b>で有効。<b class=\"key\">VPN/インターネット</b>経由は1500以下</li>\n<li>経路途中でMTUが小さい → PMTUD（=経路MTUの自動検出）用の<b>ICMP Type3 Code4</b>（=「断片化が必要」通知）をSG/NACLで許可、またはMSSクランプ（=TCPの最大データ長を絞る）</li></ul>\n<h5>アプライアンス性能</h5>\n<ul><li>拡張ネットワーキング(ENA=高帯域の仮想NIC)対応タイプ＋<b>インスタンスサイズ拡大</b>でスループット向上</li></ul>",
+     "pages": [
+      {
+       "id": "c06-l05-p01",
+       "title": "Direct Connect VIFダウンの切り分け",
+       "cont": false,
+       "html": "<p>VIF（=専用線上の論理接続）がダウンしたら下位レイヤーから順に確認。</p><table><tr><th>層</th><th>確認点</th></tr><tr><td>L1</td><td>物理接続UP、ライトレベル（=光信号の強さ）、ポート/光</td></tr><tr><td>L2</td><td><b class=\"key\">VLANタグ</b>（=論理回線の識別番号）一致、<b class=\"key\">ARPテーブル</b>（=IPとMACの対応表）にAWS側MAC</td></tr><tr><td>L3</td><td>サブインターフェースの<b class=\"key\">IP/マスク</b>、Peer IP（=AWS側の対向IP）にping</td></tr><tr><td>BGP（=経路情報交換プロトコル）</td><td><b class=\"key\">TCP 179</b>（=BGP用ポート）の疎通、ASN（=自律システム番号）、MD5キー（=BGP認証鍵）、アドバタイズ範囲</td></tr></table><ul><li>物理UP＋ARPも見えるのにVIFがDOWN → <b class=\"key\">TCP 179がブロック</b>（顧客ルーターのACL/FW）が原因</li>\n<li>Peer IPにpingできない → サブIF IP/マスク・VLAN・ARPを確認</li>\n<li>冗長はBFD（=リンク障害の高速検知）で高速検出</li></ul>",
+       "oxIds": [
+        "c06-ox-023"
+       ]
+      },
+      {
+       "id": "c06-l05-p02",
+       "title": "VPN・MTU・性能のトラブル",
+       "cont": false,
+       "html": "<h5>Site-to-Site VPN</h5>\n<ul><li>トンネル不成立 → <b class=\"key\">カスタマーゲートウェイ側のログ</b>（CGW=オンプレ側VPN機器）でIKE（=鍵交換）/IPsec（=暗号化）の不一致を確認</li>\n<li>VPNトンネルオプションで、CGWが対応する<b class=\"key\">フェーズ1/2パラメータに限定</b>して合わせる</li></ul>\n<h5>MTU（=1パケットの最大サイズ）・大容量転送の失敗</h5>\n<ul><li>ジャンボフレーム(=MTU 9001の大型パケット)は<b class=\"key\">VPC内・同一リージョンのピアリング等</b>で有効。<b class=\"key\">VPN/インターネット</b>経由は1500以下</li>\n<li>経路途中でMTUが小さい → PMTUD（=経路MTUの自動検出）用の<b>ICMP Type3 Code4</b>（=「断片化が必要」通知）をSG/NACLで許可、またはMSSクランプ（=TCPの最大データ長を絞る）</li></ul>\n<h5>アプライアンス性能</h5>\n<ul><li>拡張ネットワーキング(ENA=高帯域の仮想NIC)対応タイプ＋<b>インスタンスサイズ拡大</b>でスループット向上</li></ul>",
+       "oxIds": [
+        "c06-ox-024"
+       ]
+      }
+     ]
+    }
+   ],
+   "ox": [
+    {
+     "id": "c06-ox-001",
+     "text": "VPCフローログはパケットのペイロード先頭部分も記録できる。",
+     "answer": false,
+     "explain": "記録されるのはメタデータ（IP・ポート・バイト数・ACCEPT/REJECT等）のみ。ペイロードが必要なら<b class=\"key\">Traffic Mirroring</b>を使う。",
+     "sec": "フローログの基本",
+     "lesson": "c06-l01"
+    },
+    {
+     "id": "c06-ox-002",
+     "text": "フローログは作成後にログ形式を編集できないため、変更するには削除して再作成する。",
+     "answer": true,
+     "explain": "作成後に変更できないのでレコード形式を変えたい場合は新規作成する。",
+     "sec": "フローログの基本",
+     "lesson": "c06-l01"
+    },
+    {
+     "id": "c06-ox-003",
+     "text": "Amazon提供DNSサーバー（VPCリゾルバ）宛のDNSクエリはフローログに記録されない。",
+     "answer": true,
+     "explain": "VPCリゾルバ宛はフローログ対象外。DNS解析にはResolverクエリログを使う。",
+     "sec": "記録されないトラフィック",
+     "lesson": "c06-l01"
+    },
+    {
+     "id": "c06-ox-004",
+     "text": "NAT GWのENIでフローログを取ると、srcaddrには常に元のEC2のIPが記録される。",
+     "answer": false,
+     "explain": "srcaddrはNAT GWのIP（変換後）になる。元のIPは<b class=\"key\">pkt-srcaddr</b>を含むカスタム形式で確認する。",
+     "sec": "レコード形式とカスタムフィールド",
+     "lesson": "c06-l01"
+    },
+    {
+     "id": "c06-ox-005",
+     "text": "セカンダリプライベートIP宛のトラフィックの本来の宛先は pkt-dstaddr で確認できる。",
+     "answer": true,
+     "explain": "dstaddrはプライマリIPが出るため、実際の宛先はpkt-dstaddrで見る。",
+     "sec": "レコード形式とカスタムフィールド",
+     "lesson": "c06-l01"
+    },
+    {
+     "id": "c06-ox-006",
+     "text": "S3に出力したフローログは、Athenaで分析できる。",
+     "answer": true,
+     "explain": "S3＋Athenaは長期・大量ログ向けの定番。ライフサイクルで保管コストも下げられる。",
+     "sec": "分析方法とコスト設計",
+     "lesson": "c06-l01"
+    },
+    {
+     "id": "c06-ox-007",
+     "text": "Transit Gatewayのフローログは、アタッチメント単位でも有効化できる。",
+     "answer": true,
+     "explain": "TGW単位またはアタッチメント単位で作成できる。",
+     "sec": "Transit Gateway フローログ",
+     "lesson": "c06-l01"
+    },
+    {
+     "id": "c06-ox-008",
+     "text": "パブリックホストゾーンへのクエリ数は、CloudWatchのDNSQueriesメトリクスで確認できる。",
+     "answer": true,
+     "explain": "AWS/Route53名前空間のDNSQueriesで把握できる。",
+     "sec": "Route 53 Resolverクエリログ",
+     "lesson": "c06-l02"
+    },
+    {
+     "id": "c06-ox-009",
+     "text": "Network Firewallを通る全トラフィックの記録には、アラートログだけで足りる。",
+     "answer": false,
+     "explain": "アラートログは一致した通信のみ。全通信はフローログが必要で、監査には両方を有効にする。",
+     "sec": "AWS Network Firewall のログ",
+     "lesson": "c06-l02"
+    },
+    {
+     "id": "c06-ox-010",
+     "text": "ALBのアクセスログの出力先はS3で、Athenaで分析できる。",
+     "answer": true,
+     "explain": "S3へ出力され、Athenaでクエリするのが標準。",
+     "sec": "ELBアクセスログ",
+     "lesson": "c06-l02"
+    },
+    {
+     "id": "c06-ox-011",
+     "text": "ALBのリクエストパスやレスポンスコードはVPCフローログで確認できる。",
+     "answer": false,
+     "explain": "フローログはL3/L4のメタデータのみ。L7情報はALBアクセスログ。",
+     "sec": "ELBアクセスログ",
+     "lesson": "c06-l02"
+    },
+    {
+     "id": "c06-ox-012",
+     "text": "GuardDutyを使うには、事前に自分でVPCフローログを有効化しておく必要がある。",
+     "answer": false,
+     "explain": "GuardDutyは内部で独立にフローログ・DNSログ等を分析するため不要。",
+     "sec": "ログ選択の整理",
+     "lesson": "c06-l02"
+    },
+    {
+     "id": "c06-ox-013",
+     "text": "Traffic Mirroringはミラー先にVXLAN（UDP 4789）でパケットを送る。",
+     "answer": true,
+     "explain": "VXLANカプセル化のUDP 4789。NLBターゲット時は<b class=\"key\">UDPリスナー</b>が必要。",
+     "sec": "Traffic Mirroring の仕組み",
+     "lesson": "c06-l03"
+    },
+    {
+     "id": "c06-ox-014",
+     "text": "ミラー先にNLBを使うとき、TCPリスナーを作成すれば受信できる。",
+     "answer": false,
+     "explain": "ミラーはVXLAN(UDP 4789)なので<b class=\"key\">UDPリスナー</b>が必要。",
+     "sec": "Traffic Mirroring の設計・トラブル",
+     "lesson": "c06-l03"
+    },
+    {
+     "id": "c06-ox-015",
+     "text": "Reachability Analyzerは実際にテストパケットを流して疎通確認する。",
+     "answer": false,
+     "explain": "設定を解析するだけでパケットは送らない。OSファイアウォールやアプリは評価されない。",
+     "sec": "VPC Reachability Analyzer",
+     "lesson": "c06-l03"
+    },
+    {
+     "id": "c06-ox-016",
+     "text": "Reachability Analyzerの実行をEventBridge＋Lambdaで自動化できる。",
+     "answer": true,
+     "explain": "変更イベントを契機にLambdaから分析を開始し、結果に応じてSNS通知できる。",
+     "sec": "VPC Reachability Analyzer",
+     "lesson": "c06-l03"
+    },
+    {
+     "id": "c06-ox-017",
+     "text": "Network Managerのルートアナライザーは、SGやNACLの許可状況も評価する。",
+     "answer": false,
+     "explain": "TGWルート上の経路分析が対象。SG/NACLはReachability Analyzerやフローログで確認する。",
+     "sec": "Network Manager とルート分析",
+     "lesson": "c06-l03"
+    },
+    {
+     "id": "c06-ox-018",
+     "text": "NAT GWで約6分無通信後に接続が切れるのは、TCPアイドルタイムアウト（350秒）が原因として説明できる。",
+     "answer": true,
+     "explain": "350秒超でマッピングが消える。IdleTimeoutCountで確認しキープアライブで回避。",
+     "sec": "NAT ゲートウェイのメトリクス",
+     "lesson": "c06-l04"
+    },
+    {
+     "id": "c06-ox-019",
+     "text": "ErrorPortAllocationが増える場合、NAT GWが送信元ポートを割り当てられていない。",
+     "answer": true,
+     "explain": "同一宛先への大量接続でポートが枯渇している。",
+     "sec": "NAT ゲートウェイのメトリクス",
+     "lesson": "c06-l04"
+    },
+    {
+     "id": "c06-ox-020",
+     "text": "DXの帯域を使っているBUを特定するには、VIFごとのCloudWatchメトリクスを比較する。",
+     "answer": true,
+     "explain": "VIF単位でBps/Ppsが取れるため、VIFをBUごとに分けていれば特定できる。",
+     "sec": "Direct Connect・VPN のメトリクス",
+     "lesson": "c06-l04"
+    },
+    {
+     "id": "c06-ox-021",
+     "text": "GuardDutyは、セキュリティグループ設定が基準から外れたことの検出に最適である。",
+     "answer": false,
+     "explain": "設定準拠はAWS Config。GuardDutyは脅威検知。",
+     "sec": "AWS Config と EventBridge",
+     "lesson": "c06-l04"
+    },
+    {
+     "id": "c06-ox-022",
+     "text": "CloudTrailのイベントをEventBridgeのルールで捕捉し、Lambdaを起動できる。",
+     "answer": true,
+     "explain": "SG変更等のAPI操作を契機に自動処理を起動する定番構成。",
+     "sec": "検知・通知・自動化パターン",
+     "lesson": "c06-l04"
+    },
+    {
+     "id": "c06-ox-023",
+     "text": "物理接続がUPでARPも解決できているのにプライベートVIFがDOWNなら、BGP（TCP 179）の疎通を疑う。",
+     "answer": true,
+     "explain": "L2まで正常ならBGPセッション確立の阻害（TCP 179・認証・ASN）を確認する。",
+     "sec": "Direct Connect VIFダウンの切り分け",
+     "lesson": "c06-l05"
+    },
+    {
+     "id": "c06-ox-024",
+     "text": "VPN経由の通信にもジャンボフレーム(9001)をそのまま使える。",
+     "answer": false,
+     "explain": "VPNは1500バイト前後。ジャンボフレームは経路全体で対応していないと失敗する。",
+     "sec": "VPN・MTU・性能のトラブル",
+     "lesson": "c06-l05"
+    }
+   ],
+   "mc": [
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "VPC内EC2から発信したTCP通信について、送信元/宛先IP・ポートに加え、パケットのペイロード先頭8バイトまで収集・分析したい。最も適切なのはどれか。",
+     "choices": [
+      "VPCフローログをカスタム形式で作成し、payloadフィールドを追加する",
+      "EC2のENIをソースとしてTraffic Mirroringを設定し、パケット長を制限してターゲットへ送って分析する",
+      "Route 53 Resolverクエリログを有効にする",
+      "CloudTrailのデータイベントを有効にする"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "フローログはメタデータのみでペイロードは取得できない。Traffic MirroringでENIのパケットをコピーし、ペイロード先頭のみを取り出して分析する。ResolverクエリログはDNS、CloudTrailはAPI履歴。",
+     "pages": "VPCフローログ／フローログの基本\nTraffic Mirroring の仕組み",
+     "id": "c06-ct-001",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "Traffic Mirroringのターゲットとしてミラー先にNLBを使ったが、分析ツールにトラフィックが届かない。原因として最も可能性が高いのはどれか。",
+     "choices": [
+      "NLBにTCP 80のリスナーしかなく、UDPリスナーがない",
+      "NLBがインターネット向けではない",
+      "ミラー元ENIにElastic IPがない",
+      "ミラー先のNLBにスティッキーセッションがない"
+     ],
+     "answer": [
+      1
+     ],
+     "explain": "ミラーパケットはVXLAN（UDP 4789）で送られるため、NLBにはUDPリスナーが必要。EIPやスティッキーセッションは無関係。",
+     "pages": "Traffic Mirroring の仕組み\nTraffic Mirroring の設計・トラブル",
+     "id": "c06-ct-002",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "EC2の約6分間の無通信後にNAT GW経由の接続が切断される。原因と対処の組合せとして正しいものはどれか。",
+     "choices": [
+      "NAT GWのTCPアイドルタイムアウト(350秒)が原因。IdleTimeoutCountを確認し、インスタンス側でTCPキープアライブを設定する",
+      "NACLのエフェメラルポート不足が原因。NACLを緩和する",
+      "NAT GWのEIPが不足している。EIPを追加する",
+      "ルートテーブルが未関連付け。関連付けを行う"
+     ],
+     "answer": [
+      1
+     ],
+     "explain": "NAT GWのTCPアイドルタイムアウトは350秒。超過するとマッピングが消えるため、キープアライブで維持する。EIPやNACLが原因なら最初から通信できない。",
+     "pages": "NAT ゲートウェイのメトリクス",
+     "id": "c06-ct-003",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "DirectConnectの物理接続はUPでARPテーブルにもAWS側MACが見えているが、プライベートVIFだけがDOWNのままである。最初に確認すべきものはどれか。",
+     "choices": [
+      "光ファイバーのライトレベル",
+      "顧客ルーターでBGP（TCP 179）がブロックされていないか",
+      "VPCルートテーブルのデフォルトルート",
+      "VGWのASN変更"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "L1/L2が正常ならBGPセッション確立の阻害（TCP 179・MD5・ASN）が疑わしい。ルートテーブルはBGP確立後の話。",
+     "pages": "Direct Connect VIFダウンの切り分け",
+     "id": "c06-ct-004",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（2つ選択）",
+     "body": "TGW経由で新VPCのWindowsサーバーからドメインコントローラへ接続できない。原因調査に適した方法を2つ選べ。",
+     "choices": [
+      "Network Managerのルートアナライザーで経路（ルート）を確認する",
+      "GuardDutyの検出結果を確認する",
+      "VPCフローログでREJECTを確認しSG/NACLの拒否を特定する",
+      "Route 53 Resolverクエリログを無効にする",
+      "CloudTrailでTGWの料金を確認する"
+     ],
+     "answer": [
+      1,
+      3
+     ],
+     "explain": "ルートアナライザーでTGWを含む経路を確認し、フローログでREJECT有無からSG/NACLを確認する。GuardDutyは脅威検知で疎通調査には不向き。",
+     "pages": "Network Manager とルート分析\nVPCフローログ／分析方法とコスト設計",
+     "multi": 2,
+     "id": "c06-ct-005",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "ALB配下アプリについて、クライアントIP・URLパス・レスポンスコード・処理遅延を分析したい。最も運用効率が良い方法はどれか。",
+     "choices": [
+      "VPCフローログをCloudWatch Logsへ出力する",
+      "ALBアクセスログをS3へ出力し、Athenaでクエリする",
+      "Traffic MirroringでALBのENIをミラーする",
+      "Route 53 Resolverクエリログを有効にする"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "L7情報はALBアクセスログ（S3出力）にあり、Athenaで分析する。フローログにはパスやステータスは含まれない。",
+     "pages": "ELBアクセスログ",
+     "id": "c06-ct-006",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "全アカウントで、新規VPCにフローログを必ず有効化し、特定のS3バケットへ送りたい。運用負荷が最小の方法はどれか。",
+     "choices": [
+      "各アカウントの管理者にCLI手順書を配布する",
+      "Organizationsにconfigルール（vpc-flow-logs-enabled）を展開し、Systems Manager Automationによる自動修復でフローログを作成する",
+      "GuardDutyを全アカウントで有効にする",
+      "Trusted Advisorの週次レポートで確認する"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "Config組織ルールと自動修復で検出と是正を自動化できる。GuardDutyは設定強制には使えない。",
+     "pages": "AWS Config と EventBridge",
+     "id": "c06-ct-007",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "SGが変更されるたびに「インターネット→EC2のTCP 443」の到達性を自動検証し、不通なら通知したい。構成として最も適切なものはどれか。",
+     "choices": [
+      "SG変更を検知するEventBridgeルールからLambdaを起動してReachability Analyzerを実行し、失敗時にSNSで通知する",
+      "毎日手動でtelnet確認する",
+      "フローログのREJECT数をCloudWatchダッシュボードで毎日見る",
+      "TGWフローログを有効にする"
+     ],
+     "answer": [
+      1
+     ],
+     "explain": "EventBridge→Lambda→Reachability Analyzer→SNSで変更契機の自動検証ができる。ダッシュボードの手動確認は自動化に当たらない。",
+     "pages": "VPC Reachability Analyzer\n検知・通知・自動化パターン",
+     "id": "c06-ct-008",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（2つ選択）",
+     "body": "NATゲートウェイ経由の通信量が急増した原因を調べたい。適切な方法を2つ選べ。",
+     "choices": [
+      "NAT GWのENIでフローログを有効化し、CloudWatch Logs Insightsで集計する",
+      "NAT GWのENIでフローログをS3へ出力し、Athenaで集計する",
+      "EC2のインスタンスストアを確認する",
+      "Route 53のDNSQueriesメトリクスで調べる",
+      "Traffic Mirroringの設定を削除する"
+     ],
+     "answer": [
+      1,
+      2
+     ],
+     "explain": "NAT GWのENIのフローログ（pkt-srcaddr等で元のIPを確認）を、Logs InsightsまたはS3＋Athenaで分析する。",
+     "pages": "フローログの基本\nレコード形式とカスタムフィールド\n分析方法とコスト設計",
+     "multi": 2,
+     "id": "c06-ct-009",
+     "chapter": "監視・ログ・トラブルシュート"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "EC2/RDSの全通信ログを12か月保存し、90日以降は低頻度アクセスとしたい。さらにvpc-id、subnet-id、tcp-flagsも記録したい。最も低コストな方法はどれか。",
+     "choices": [
+      "デフォルト形式のフローログをCloudWatch Logsへ出力する",
+      "カスタム形式のフローログをS3へ出力し、S3ライフサイクルで90日後にS3 Standard-IAへ移行する",
+      "フローログをData Firehose経由でOpenSearchに保存する",
+      "Traffic Mirroringで12か月分保存する"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "追加フィールドはカスタム形式で指定でき、長期保管はS3＋ライフサイクルが最安。CloudWatch LogsやOpenSearchは長期保存コストが高い。",
+     "pages": "レコード形式とカスタムフィールド\n分析方法とコスト設計",
+     "id": "c06-ct-010",
+     "chapter": "監視・ログ・トラブルシュート"
+    }
+   ]
+  },
+  {
+   "no": 7,
+   "title": "マルチアカウント・共有・PrivateLink・エンドポイント",
+   "headingCount": 5,
+   "basePages": 0,
+   "lessons": [
+    {
+     "id": "c07-l01",
+     "title": "VPCピアリング",
+     "sections": [
+      "VPCピアリングの基本と制約",
+      "ピアリングの運用・クロスアカウント"
+     ],
+     "html": "<p>2つのVPCをプライベートIPで接続する1対1の関係。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>範囲</td><td>同一/別アカウント、同一/別リージョン</td></tr><tr><td>CIDR（=IPアドレス範囲）</td><td><b class=\"key\">重複不可</b></td></tr><tr><td>推移的ルーティング</td><td><b class=\"key\">不可</b>（A-B、B-CでもA-C不可）</td></tr><tr><td>エッジ間ルーティング</td><td>不可（相手VPCのIGW=インターネット出口/NAT=アドレス変換/VPN/DX=専用線 経由は使えない）</td></tr><tr><td>帯域</td><td>専用の<b class=\"key\">帯域制限なし</b>・単一障害点なし</td></tr><tr><td>設定</td><td>両側のルートテーブルに相手CIDR→pcx（=ピアリング接続ID）を追加。承諾はアクセプタ側</td></tr></table><ul><li>3VPC間でノード間の高帯域を最大化 → <b class=\"key\">ピアリングのフルメッシュ</b>（=全VPC組を直接接続）（TGWの帯域上限を回避）</li>\n<li>VPC数が増えるとメッシュ管理が破綻 → <b class=\"key\">Transit Gateway</b>（TGW=VPC/オンプレを束ねる接続ハブ）</li></ul><h5>設定のポイント</h5>\n<ul><li>クロスアカウント：リクエスト側が作成→<b class=\"key\">アクセプタ側が承諾</b>→両側でルート追加</li>\n<li>SG（=インスタンス単位FW）のルールで相手VPCのSGを参照可（同一リージョン）</li>\n<li>DNS解決：双方で「ピアVPCからのDNS解決」を有効化するとプライベートDNS名がプライベートIPに解決</li>\n<li>リージョン間ピアリングの通信は暗号化・AWSバックボーン経由</li></ul>\n<h5>CloudFormation（=インフラをコードで構築）でクロスアカウント</h5><table><tr><th>リソース</th><th>ポイント</th></tr><tr><td>AWS::EC2::VPCPeeringConnection</td><td><b class=\"key\">PeerRoleArn</b>（相手アカウントのIAMロール。承諾権限を持つ）を指定</td></tr><tr><td>AWS::EC2::Route</td><td>各VPCのルートテーブルに相手CIDRのルートを追加</td></tr></table><ul><li>共有サービスへのNLB（=TCP/UDP負荷分散）＋ピアリング：別VPCのターゲットは<b class=\"key\">IPで登録</b>。NLB有効AZとNACL（=サブネット単位FW）双方向許可が必要</li>\n<li>Ingress VPC（=外部からの入口用VPC）→多数のサービスVPC：コスト最小は<b class=\"key\">ピアリング＋NLBのゾーナルDNS名</b>（ゾーナル=AZ固定）（AZ内に閉じて転送料削減）</li></ul>",
+     "pages": [
+      {
+       "id": "c07-l01-p01",
+       "title": "VPCピアリングの基本と制約",
+       "cont": false,
+       "html": "<p>2つのVPCをプライベートIPで接続する1対1の関係。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>範囲</td><td>同一/別アカウント、同一/別リージョン</td></tr><tr><td>CIDR（=IPアドレス範囲）</td><td><b class=\"key\">重複不可</b></td></tr><tr><td>推移的ルーティング</td><td><b class=\"key\">不可</b>（A-B、B-CでもA-C不可）</td></tr><tr><td>エッジ間ルーティング</td><td>不可（相手VPCのIGW=インターネット出口/NAT=アドレス変換/VPN/DX=専用線 経由は使えない）</td></tr><tr><td>帯域</td><td>専用の<b class=\"key\">帯域制限なし</b>・単一障害点なし</td></tr><tr><td>設定</td><td>両側のルートテーブルに相手CIDR→pcx（=ピアリング接続ID）を追加。承諾はアクセプタ側</td></tr></table><ul><li>3VPC間でノード間の高帯域を最大化 → <b class=\"key\">ピアリングのフルメッシュ</b>（=全VPC組を直接接続）（TGWの帯域上限を回避）</li>\n<li>VPC数が増えるとメッシュ管理が破綻 → <b class=\"key\">Transit Gateway</b>（TGW=VPC/オンプレを束ねる接続ハブ）</li></ul>",
+       "oxIds": [
+        "c07-ox-001",
+        "c07-ox-002"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/all.puml>\n!include <awslib/NetworkingContentDelivery/all.puml>\nrectangle \"VPC-A 10.0.0.0/16\" {\n  EC2(a, \"EC2\", \" \")\n}\nrectangle \"VPC-B 10.1.0.0/16\" {\n  EC2(b, \"EC2\", \" \")\n}\nrectangle \"VPC-C 10.2.0.0/16\" {\n  EC2(c, \"EC2\", \" \")\n}\na <--> b : ピアリング\nb <--> c : ピアリング\na .down.> c : 推移的ルーティング不可\\n(A-C直接ピアが必要)\n@enduml"
+      },
+      {
+       "id": "c07-l01-p02",
+       "title": "ピアリングの運用・クロスアカウント",
+       "cont": false,
+       "html": "<h5>設定のポイント</h5>\n<ul><li>クロスアカウント：リクエスト側が作成→<b class=\"key\">アクセプタ側が承諾</b>→両側でルート追加</li>\n<li>SG（=インスタンス単位FW）のルールで相手VPCのSGを参照可（同一リージョン）</li>\n<li>DNS解決：双方で「ピアVPCからのDNS解決」を有効化するとプライベートDNS名がプライベートIPに解決</li>\n<li>リージョン間ピアリングの通信は暗号化・AWSバックボーン経由</li></ul>\n<h5>CloudFormation（=インフラをコードで構築）でクロスアカウント</h5><table><tr><th>リソース</th><th>ポイント</th></tr><tr><td>AWS::EC2::VPCPeeringConnection</td><td><b class=\"key\">PeerRoleArn</b>（相手アカウントのIAMロール。承諾権限を持つ）を指定</td></tr><tr><td>AWS::EC2::Route</td><td>各VPCのルートテーブルに相手CIDRのルートを追加</td></tr></table><ul><li>共有サービスへのNLB（=TCP/UDP負荷分散）＋ピアリング：別VPCのターゲットは<b class=\"key\">IPで登録</b>。NLB有効AZとNACL（=サブネット単位FW）双方向許可が必要</li>\n<li>Ingress VPC（=外部からの入口用VPC）→多数のサービスVPC：コスト最小は<b class=\"key\">ピアリング＋NLBのゾーナルDNS名</b>（ゾーナル=AZ固定）（AZ内に閉じて転送料削減）</li></ul>",
+       "oxIds": [
+        "c07-ox-003"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "c07-l02",
+     "title": "Transit Gatewayのアカウント間共有",
+     "sections": [
+      "TGWをRAMで共有する流れ",
+      "TGWアタッチメントとAZの注意点"
+     ],
+     "html": "<p>別アカウントのVPCを1つのTGW（Transit Gateway=VPC/オンプレを束ねる接続ハブ）へ接続する手順。</p><table><tr><th>手順</th><th>担当</th></tr><tr><td>① TGWを<b class=\"key\">AWS RAMで共有</b>（RAM=アカウント間のリソース共有。組織単位 or アカウント単位）</td><td>TGW所有側</td></tr><tr><td>② 共有を受諾（Organizations（=複数アカウント統合管理）内で共有有効なら自動）</td><td>利用側</td></tr><tr><td>③ 利用側がVPCアタッチメント（=VPCとTGWの接続）を作成</td><td>利用側</td></tr><tr><td>④ アタッチメントを<b class=\"key\">承認</b>（自動承認設定でも可）</td><td>TGW所有側</td></tr><tr><td>⑤ VPC・TGWのルートテーブルを設定</td><td>双方</td></tr></table><ul><li>TGWを複数チームが別々に持っている → 1つを<b class=\"key\">RAMで共有</b>し、他チームのVPCをアタッチさせて統合</li>\n<li>新規/既存アカウントの自動接続 → アカウント作成イベント（Control Tower=マルチアカウント統制基盤）をEventBridge（=イベント中継）/Lambda（=コード実行）で検知しCloudFormation（=IaC）でアタッチメントを展開</li></ul><h5>AZとサブネット</h5>\n<ul><li>TGWアタッチメントは<b class=\"key\">指定したAZのサブネット</b>にENI（=仮想NIC）を置く</li>\n<li>VPCに新AZのサブネットを追加しても、<b class=\"key\">アタッチメントにそのサブネットを追加しない限り</b>そのAZの通信はTGWへ届かない</li>\n<li>アカウント間でAZ名がずれる → <b>AZ ID（use1-az1等）</b>（=物理AZの固定識別子）で突合</li></ul>\n<h5>その他</h5><table><tr><th>機能</th><th>ポイント</th></tr><tr><td><b class=\"key\">アプライアンスモード</b></td><td>検査VPCのアタッチメントで有効化。往復の通信を同一AZのアプライアンスに固定（対称ルーティング=行きと帰りが同じ経路）</td></tr><tr><td>ルートテーブル</td><td>関連付け（Association=使うRTの指定）と伝播（Propagation=ルートの自動登録）でセグメント分離</td></tr><tr><td>共有DXGW</td><td>複数リージョンのTGWを同一DXGW（=専用線を複数VPC/TGWへ橋渡しするGW）＋トランジットVIF（=TGW向けの論理接続）で接続</td></tr></table><ul><li>同一アカウント内でもAZの追加時は<b class=\"trap\">ひっかけ</b>：サブネットを作っただけではダメ</li></ul>",
+     "pages": [
+      {
+       "id": "c07-l02-p01",
+       "title": "TGWをRAMで共有する流れ",
+       "cont": false,
+       "html": "<p>別アカウントのVPCを1つのTGW（Transit Gateway=VPC/オンプレを束ねる接続ハブ）へ接続する手順。</p><table><tr><th>手順</th><th>担当</th></tr><tr><td>① TGWを<b class=\"key\">AWS RAMで共有</b>（RAM=アカウント間のリソース共有。組織単位 or アカウント単位）</td><td>TGW所有側</td></tr><tr><td>② 共有を受諾（Organizations（=複数アカウント統合管理）内で共有有効なら自動）</td><td>利用側</td></tr><tr><td>③ 利用側がVPCアタッチメント（=VPCとTGWの接続）を作成</td><td>利用側</td></tr><tr><td>④ アタッチメントを<b class=\"key\">承認</b>（自動承認設定でも可）</td><td>TGW所有側</td></tr><tr><td>⑤ VPC・TGWのルートテーブルを設定</td><td>双方</td></tr></table><ul><li>TGWを複数チームが別々に持っている → 1つを<b class=\"key\">RAMで共有</b>し、他チームのVPCをアタッチさせて統合</li>\n<li>新規/既存アカウントの自動接続 → アカウント作成イベント（Control Tower=マルチアカウント統制基盤）をEventBridge（=イベント中継）/Lambda（=コード実行）で検知しCloudFormation（=IaC）でアタッチメントを展開</li></ul>",
+       "oxIds": [
+        "c07-ox-004"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/all.puml>\n!include <awslib/NetworkingContentDelivery/all.puml>\nrectangle \"ネットワークアカウント\" {\n  TransitGateway(tgw, \"Transit Gateway\", \" \")\n}\nrectangle \"アカウントA\" {\n  EC2(a, \"VPC-A\", \" \")\n}\nrectangle \"アカウントB\" {\n  EC2(b, \"VPC-B\", \" \")\n}\ntgw -[#blue]-> a : RAM共有→アタッチ要求\\n→承認\ntgw -[#blue]-> b\n@enduml"
+      },
+      {
+       "id": "c07-l02-p02",
+       "title": "TGWアタッチメントとAZの注意点",
+       "cont": false,
+       "html": "<h5>AZとサブネット</h5>\n<ul><li>TGWアタッチメントは<b class=\"key\">指定したAZのサブネット</b>にENI（=仮想NIC）を置く</li>\n<li>VPCに新AZのサブネットを追加しても、<b class=\"key\">アタッチメントにそのサブネットを追加しない限り</b>そのAZの通信はTGWへ届かない</li>\n<li>アカウント間でAZ名がずれる → <b>AZ ID（use1-az1等）</b>（=物理AZの固定識別子）で突合</li></ul>\n<h5>その他</h5><table><tr><th>機能</th><th>ポイント</th></tr><tr><td><b class=\"key\">アプライアンスモード</b></td><td>検査VPCのアタッチメントで有効化。往復の通信を同一AZのアプライアンスに固定（対称ルーティング=行きと帰りが同じ経路）</td></tr><tr><td>ルートテーブル</td><td>関連付け（Association=使うRTの指定）と伝播（Propagation=ルートの自動登録）でセグメント分離</td></tr><tr><td>共有DXGW</td><td>複数リージョンのTGWを同一DXGW（=専用線を複数VPC/TGWへ橋渡しするGW）＋トランジットVIF（=TGW向けの論理接続）で接続</td></tr></table><ul><li>同一アカウント内でもAZの追加時は<b class=\"trap\">ひっかけ</b>：サブネットを作っただけではダメ</li></ul>",
+       "oxIds": [
+        "c07-ox-005"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "c07-l03",
+     "title": "AWS PrivateLink",
+     "sections": [
+      "PrivateLinkの構成要素",
+      "PrivateLinkの利用パターン"
+     ],
+     "html": "<p>AWS PrivateLink＝VPC間・SaaS（=ネット提供のソフト）・AWSサービスへ<b>片方向</b>・プライベートに接続する仕組み。</p><table><tr><th>役割</th><th>構成</th></tr><tr><td>プロバイダ</td><td>サービスを<b class=\"key\">NLB（またはGWLB）</b>（NLB=TCP/UDP負荷分散、GWLB=検査機器向け負荷分散）の背後に置き、<b class=\"key\">エンドポイントサービス</b>（=公開側の窓口）として公開</td></tr><tr><td>コンシューマ</td><td>自VPCにインターフェイスエンドポイント（=サブネット内のENI=仮想NICで接続する入口）を作成</td></tr><tr><td>承認</td><td>プロバイダが接続を承認（受諾必須設定／許可プリンシパル（=接続を許すアカウント/ロール））</td></tr><tr><td>DNS</td><td>エンドポイント固有DNS名。プロバイダ独自ドメインのプライベートDNS名も可</td></tr></table><ul><li><b class=\"key\">CIDR重複でも接続可</b>（CIDR=IPアドレス範囲）（ピアリング/TGWは不可）。IGW/VPN/NAT不要</li>\n<li>通信は<b class=\"key\">コンシューマ→プロバイダの一方向</b>のみ。プロバイダ側から開始はできない</li>\n<li>ALB背後のWebサービスを公開 → <b class=\"key\">ALBをターゲットとするNLB</b>（ALB=HTTP対応の負荷分散）を関連付け</li></ul><p>ユースケースと選択。</p><table><tr><th>要件</th><th>解</th></tr><tr><td>顧客とIPが重複するSaaSを提供</td><td>NLB背後で<b class=\"key\">エンドポイントサービス</b>公開、顧客に接続許可</td></tr><tr><td>多数のBU（=事業部）から共有サービスVPCを利用</td><td>共有サービス側で公開＋各VPCにエンドポイント（拡張性高）</td></tr><tr><td>CIDR重複のパートナーVPCへ接続</td><td>パートナーがNLB背後で公開、自VPCにエンドポイント作成</td></tr><tr><td>買収で重複したVPCからMarketplace（=AWS上のソフト販売ストア）へ</td><td>インターフェイスエンドポイント（重複に無関係）</td></tr><tr><td>ECS（=コンテナ実行サービス）上アプリを他アカウントへ公開</td><td>ECSのNLB → エンドポイントサービス</td></tr><tr><td>SaaSをAWS顧客＋オンプレ顧客へ</td><td>AWS顧客は<b class=\"key\">PrivateLink</b>、オンプレ顧客は<b class=\"key\">VPN</b>（=暗号化トンネル接続）（VPC内のルーターで終端）</td></tr><tr><td>APIを各アカウントのNLB背後サービスへ</td><td>API Gateway（=API公開サービス） <b class=\"key\">VPCリンク</b>（=APIからVPC内NLB等への接続）＋エンドポイントサービス</td></tr></table><ul><li>VPC LinkはREST APIでNLB、HTTP APIでALB/NLBを指定</li>\n<li>新AZでエンドポイント作成不可 → <b class=\"key\">プロバイダのNLBがそのAZで有効</b>になっていない</li></ul>",
+     "pages": [
+      {
+       "id": "c07-l03-p01",
+       "title": "PrivateLinkの構成要素",
+       "cont": false,
+       "html": "<p>AWS PrivateLink＝VPC間・SaaS（=ネット提供のソフト）・AWSサービスへ<b>片方向</b>・プライベートに接続する仕組み。</p><table><tr><th>役割</th><th>構成</th></tr><tr><td>プロバイダ</td><td>サービスを<b class=\"key\">NLB（またはGWLB）</b>（NLB=TCP/UDP負荷分散、GWLB=検査機器向け負荷分散）の背後に置き、<b class=\"key\">エンドポイントサービス</b>（=公開側の窓口）として公開</td></tr><tr><td>コンシューマ</td><td>自VPCにインターフェイスエンドポイント（=サブネット内のENI=仮想NICで接続する入口）を作成</td></tr><tr><td>承認</td><td>プロバイダが接続を承認（受諾必須設定／許可プリンシパル（=接続を許すアカウント/ロール））</td></tr><tr><td>DNS</td><td>エンドポイント固有DNS名。プロバイダ独自ドメインのプライベートDNS名も可</td></tr></table><ul><li><b class=\"key\">CIDR重複でも接続可</b>（CIDR=IPアドレス範囲）（ピアリング/TGWは不可）。IGW/VPN/NAT不要</li>\n<li>通信は<b class=\"key\">コンシューマ→プロバイダの一方向</b>のみ。プロバイダ側から開始はできない</li>\n<li>ALB背後のWebサービスを公開 → <b class=\"key\">ALBをターゲットとするNLB</b>（ALB=HTTP対応の負荷分散）を関連付け</li></ul>",
+       "oxIds": [
+        "c07-ox-006",
+        "c07-ox-007"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/all.puml>\n!include <awslib/NetworkingContentDelivery/all.puml>\nrectangle \"コンシューマVPC 10.0.0.0/16\" {\n  EC2(client, \"クライアント\", \" \")\n  VPCEndpoints(ep, \"インターフェイス\\nエンドポイント(ENI)\", \" \")\n}\nrectangle \"プロバイダVPC 10.0.0.0/16 (重複OK)\" {\n  ElasticLoadBalancingNetworkLoadBalancer(nlb, \"NLB\", \" \")\n  EC2(svc, \"サービス\", \" \")\n}\nclient -right-> ep\nep -right-> nlb : PrivateLink\\n(エンドポイントサービス)\nnlb -right-> svc\n@enduml"
+      },
+      {
+       "id": "c07-l03-p02",
+       "title": "PrivateLinkの利用パターン",
+       "cont": false,
+       "html": "<p>ユースケースと選択。</p><table><tr><th>要件</th><th>解</th></tr><tr><td>顧客とIPが重複するSaaSを提供</td><td>NLB背後で<b class=\"key\">エンドポイントサービス</b>公開、顧客に接続許可</td></tr><tr><td>多数のBU（=事業部）から共有サービスVPCを利用</td><td>共有サービス側で公開＋各VPCにエンドポイント（拡張性高）</td></tr><tr><td>CIDR重複のパートナーVPCへ接続</td><td>パートナーがNLB背後で公開、自VPCにエンドポイント作成</td></tr><tr><td>買収で重複したVPCからMarketplace（=AWS上のソフト販売ストア）へ</td><td>インターフェイスエンドポイント（重複に無関係）</td></tr><tr><td>ECS（=コンテナ実行サービス）上アプリを他アカウントへ公開</td><td>ECSのNLB → エンドポイントサービス</td></tr><tr><td>SaaSをAWS顧客＋オンプレ顧客へ</td><td>AWS顧客は<b class=\"key\">PrivateLink</b>、オンプレ顧客は<b class=\"key\">VPN</b>（=暗号化トンネル接続）（VPC内のルーターで終端）</td></tr><tr><td>APIを各アカウントのNLB背後サービスへ</td><td>API Gateway（=API公開サービス） <b class=\"key\">VPCリンク</b>（=APIからVPC内NLB等への接続）＋エンドポイントサービス</td></tr></table><ul><li>VPC LinkはREST APIでNLB、HTTP APIでALB/NLBを指定</li>\n<li>新AZでエンドポイント作成不可 → <b class=\"key\">プロバイダのNLBがそのAZで有効</b>になっていない</li></ul>",
+       "oxIds": [
+        "c07-ox-008"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "c07-l04",
+     "title": "VPCエンドポイント",
+     "sections": [
+      "ゲートウェイ型とインターフェイス型",
+      "プライベートDNSとトラブル",
+      "エンドポイントの集約とハイブリッドDNS"
+     ],
+     "html": "<p>VPCエンドポイント（=VPCからAWSサービスへIGW/NAT無しで到達する入口）の2方式。</p><table><tr><th>項目</th><th>ゲートウェイ型</th><th>インターフェイス型</th></tr><tr><td>対象</td><td><b class=\"key\">S3・DynamoDBのみ</b>（DynamoDB=NoSQLデータベース）</td><td>多数のAWSサービス・PrivateLink</td></tr><tr><td>実体</td><td>ルートテーブルのエントリ（プレフィックスリスト=サービスのIP範囲の名前付き一覧）</td><td>サブネット内の<b class=\"key\">ENI</b>（=仮想NIC）＋SG（=FW）</td></tr><tr><td>料金</td><td>無料</td><td>時間課金＋データ処理料</td></tr><tr><td>オンプレ/ピア/TGW（=接続ハブ）から</td><td>不可</td><td>可（DX/VPN経由でENIのIPへ）</td></tr><tr><td>DNS</td><td>S3の通常名のまま</td><td>プライベートDNSまたはエンドポイント固有名</td></tr></table><ul><li>プライベートサブネットのEC2→S3/DynamoDBのコスト最小：<b class=\"key\">ゲートウェイ型</b>＋ルートテーブル関連付け</li>\n<li>同じ構成でSQS（=メッセージキュー）は<b class=\"key\">インターフェイス型</b></li>\n<li>VPC内はゲートウェイ型、オンプレ(VPN/DX)からS3 → <b class=\"key\">S3インターフェイス型</b>＋オンプレDNSでそのIPに解決。VPC側はゲートウェイ型を継続可</li></ul><h5>プライベートDNSの条件</h5>\n<ul><li>VPCの<b class=\"key\">enableDnsSupport</b>と<b class=\"key\">enableDnsHostnames</b>を有効（=VPCのDNS解決/DNS名付与のスイッチ）</li>\n<li>エンドポイントの「プライベートDNS名を有効化」→ サービス既定名がエンドポイントのプライベートIPに解決</li></ul>\n<h5>到達不可のチェックリスト</h5><table><tr><th>確認点</th><th>内容</th></tr><tr><td>エンドポイントの有無</td><td>SQS（=キュー）/KMS（=暗号鍵管理）/ログ等は<b class=\"key\">インターフェイス型</b>が必要（パブリックサブネット無しのVPC）</td></tr><tr><td>SG</td><td>エンドポイントのSGでTCP 443を許可</td></tr><tr><td>DNS</td><td>DNSサポート/ホスト名・プライベートDNS有効</td></tr><tr><td>IAM</td><td>ロール権限不足（エンドポイントポリシーも）</td></tr><tr><td>ルート</td><td>ゲートウェイ型はサブネットのルートテーブルへ関連付け</td></tr></table><ul><li>NAT GW撤去後もCloudWatchエージェント継続 → <b class=\"key\">logs と monitoring</b>（=CloudWatch Logs/メトリクス用）のインターフェイスエンドポイント＋SGで443＋ルートテーブル/サブネット設定</li>\n<li>Session Manager（=SSH不要でEC2へ接続するSSMの機能。インターネットなしEC2）→ <b class=\"key\">ssm / ssmmessages / ec2messages</b> の3エンドポイント＋SSM Agent（=EC2上の連携エージェント）＋IAM</li><li>オンプレ→プライベートREST API（API Gateway=API公開サービス）：execute-api（=APIの呼出口）のインターフェイスエンドポイントを作成し、リソースポリシー（=APIのアクセス制御）で aws:SourceVpce（=接続元エンドポイントの条件キー）（または aws:SourceVpc）を許可。DX/VPN経由でエンドポイントのプライベートIPへ到達でき、追加基盤は不要（プライベートAPIはREST APIのみ）</li></ul><p>数百VPCでNAT/公開経路を撤廃し、<b>運用負荷を低く</b>する設計。</p>\n<ul><li>共有サービスVPCに必要な<b class=\"key\">インターフェイスエンドポイントを集約</b>し、スポーク（=周辺の各VPC）は<b class=\"key\">TGW経由</b>（TGW=VPC/オンプレを束ねる接続ハブ）で利用</li>\n<li>各スポークVPCで名前解決させるため、サービス名のプライベートホストゾーン（=VPC内限定のDNSゾーン）を作り<b>エンドポイントへのエイリアス</b>（=別名レコード）を登録、各VPCに関連付け（別アカウントは関連付け認可）</li>\n<li>エンドポイント自体のプライベートDNS機能は、そのVPC内のみ有効</li>\n<li>KMS等も同様：共有アカウントで作成しDNS解決を共有</li></ul><table><tr><th>オンプレからの名前解決</th><th>方法</th></tr><tr><td>Route 53 <b class=\"key\">Resolverインバウンドエンドポイント</b>（=オンプレからのDNS問合せ受け口）</td><td>オンプレDNSからVPCのプライベートDNSを問い合わせ</td></tr><tr><td>Resolverルール共有</td><td><b class=\"key\">RAM</b>（=リソース共有）で他アカウントへ共有</td></tr></table><ul><li>S3インターフェイスエンドポイントのオンプレ利用はオンプレDNSでエンドポイントIPへ解決させる</li></ul>",
+     "pages": [
+      {
+       "id": "c07-l04-p01",
+       "title": "ゲートウェイ型とインターフェイス型",
+       "cont": false,
+       "html": "<p>VPCエンドポイント（=VPCからAWSサービスへIGW/NAT無しで到達する入口）の2方式。</p><table><tr><th>項目</th><th>ゲートウェイ型</th><th>インターフェイス型</th></tr><tr><td>対象</td><td><b class=\"key\">S3・DynamoDBのみ</b>（DynamoDB=NoSQLデータベース）</td><td>多数のAWSサービス・PrivateLink</td></tr><tr><td>実体</td><td>ルートテーブルのエントリ（プレフィックスリスト=サービスのIP範囲の名前付き一覧）</td><td>サブネット内の<b class=\"key\">ENI</b>（=仮想NIC）＋SG（=FW）</td></tr><tr><td>料金</td><td>無料</td><td>時間課金＋データ処理料</td></tr><tr><td>オンプレ/ピア/TGW（=接続ハブ）から</td><td>不可</td><td>可（DX/VPN経由でENIのIPへ）</td></tr><tr><td>DNS</td><td>S3の通常名のまま</td><td>プライベートDNSまたはエンドポイント固有名</td></tr></table><ul><li>プライベートサブネットのEC2→S3/DynamoDBのコスト最小：<b class=\"key\">ゲートウェイ型</b>＋ルートテーブル関連付け</li>\n<li>同じ構成でSQS（=メッセージキュー）は<b class=\"key\">インターフェイス型</b></li>\n<li>VPC内はゲートウェイ型、オンプレ(VPN/DX)からS3 → <b class=\"key\">S3インターフェイス型</b>＋オンプレDNSでそのIPに解決。VPC側はゲートウェイ型を継続可</li></ul>",
+       "oxIds": [
+        "c07-ox-009",
+        "c07-ox-010"
+       ]
+      },
+      {
+       "id": "c07-l04-p02",
+       "title": "プライベートDNSとトラブル",
+       "cont": false,
+       "html": "<h5>プライベートDNSの条件</h5>\n<ul><li>VPCの<b class=\"key\">enableDnsSupport</b>と<b class=\"key\">enableDnsHostnames</b>を有効（=VPCのDNS解決/DNS名付与のスイッチ）</li>\n<li>エンドポイントの「プライベートDNS名を有効化」→ サービス既定名がエンドポイントのプライベートIPに解決</li></ul>\n<h5>到達不可のチェックリスト</h5><table><tr><th>確認点</th><th>内容</th></tr><tr><td>エンドポイントの有無</td><td>SQS（=キュー）/KMS（=暗号鍵管理）/ログ等は<b class=\"key\">インターフェイス型</b>が必要（パブリックサブネット無しのVPC）</td></tr><tr><td>SG</td><td>エンドポイントのSGでTCP 443を許可</td></tr><tr><td>DNS</td><td>DNSサポート/ホスト名・プライベートDNS有効</td></tr><tr><td>IAM</td><td>ロール権限不足（エンドポイントポリシーも）</td></tr><tr><td>ルート</td><td>ゲートウェイ型はサブネットのルートテーブルへ関連付け</td></tr></table><ul><li>NAT GW撤去後もCloudWatchエージェント継続 → <b class=\"key\">logs と monitoring</b>（=CloudWatch Logs/メトリクス用）のインターフェイスエンドポイント＋SGで443＋ルートテーブル/サブネット設定</li>\n<li>Session Manager（=SSH不要でEC2へ接続するSSMの機能。インターネットなしEC2）→ <b class=\"key\">ssm / ssmmessages / ec2messages</b> の3エンドポイント＋SSM Agent（=EC2上の連携エージェント）＋IAM</li><li>オンプレ→プライベートREST API（API Gateway=API公開サービス）：execute-api（=APIの呼出口）のインターフェイスエンドポイントを作成し、リソースポリシー（=APIのアクセス制御）で aws:SourceVpce（=接続元エンドポイントの条件キー）（または aws:SourceVpc）を許可。DX/VPN経由でエンドポイントのプライベートIPへ到達でき、追加基盤は不要（プライベートAPIはREST APIのみ）</li></ul>",
+       "oxIds": [
+        "c07-ox-011"
+       ]
+      },
+      {
+       "id": "c07-l04-p03",
+       "title": "エンドポイントの集約とハイブリッドDNS",
+       "cont": false,
+       "html": "<p>数百VPCでNAT/公開経路を撤廃し、<b>運用負荷を低く</b>する設計。</p>\n<ul><li>共有サービスVPCに必要な<b class=\"key\">インターフェイスエンドポイントを集約</b>し、スポーク（=周辺の各VPC）は<b class=\"key\">TGW経由</b>（TGW=VPC/オンプレを束ねる接続ハブ）で利用</li>\n<li>各スポークVPCで名前解決させるため、サービス名のプライベートホストゾーン（=VPC内限定のDNSゾーン）を作り<b>エンドポイントへのエイリアス</b>（=別名レコード）を登録、各VPCに関連付け（別アカウントは関連付け認可）</li>\n<li>エンドポイント自体のプライベートDNS機能は、そのVPC内のみ有効</li>\n<li>KMS等も同様：共有アカウントで作成しDNS解決を共有</li></ul><table><tr><th>オンプレからの名前解決</th><th>方法</th></tr><tr><td>Route 53 <b class=\"key\">Resolverインバウンドエンドポイント</b>（=オンプレからのDNS問合せ受け口）</td><td>オンプレDNSからVPCのプライベートDNSを問い合わせ</td></tr><tr><td>Resolverルール共有</td><td><b class=\"key\">RAM</b>（=リソース共有）で他アカウントへ共有</td></tr></table><ul><li>S3インターフェイスエンドポイントのオンプレ利用はオンプレDNSでエンドポイントIPへ解決させる</li></ul>",
+       "oxIds": [
+        "c07-ox-012"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/all.puml>\n!include <awslib/NetworkingContentDelivery/all.puml>\nrectangle \"共有サービスVPC\" {\n  VPCEndpoints(ep, \"インターフェイス\\nエンドポイント集約\", \" \")\n  rectangle \"Route 53 プライベートホストゾーン\\n(サービス名→エンドポイント)\" as phz\n}\nTransitGateway(tgw, \"Transit Gateway\", \" \")\nrectangle \"スポークVPC×多数\" {\n  EC2(sp, \"EC2\", \" \")\n}\nsp -right-> tgw\ntgw -right-> ep\nphz .up.> sp : 各スポークVPCに関連付け\n@enduml"
+      }
+     ]
+    },
+    {
+     "id": "c07-l05",
+     "title": "AWS RAMとリソース共有",
+     "sections": [
+      "AWS RAMとVPC共有",
+      "マネージドプレフィックスリスト",
+      "VPC IPAMとSCP",
+      "マルチアカウント接続の運用"
+     ],
+     "html": "<p><b>RAM</b>（Resource Access Manager）はリソースを他アカウント/OU（=組織単位）/組織と共有。Organizations（=複数アカウント統合管理）連携で共有有効化すると受諾不要。</p><table><tr><th>共有できる主なリソース</th><th>用途</th></tr><tr><td><b class=\"key\">サブネット</b>（VPC共有）</td><td>複数アカウントが同一VPCにリソースを作成</td></tr><tr><td><b class=\"key\">Transit Gateway</b></td><td>アカウント間でTGWを共有</td></tr><tr><td><b class=\"key\">マネージドプレフィックスリスト</b></td><td>CIDR（=IP範囲）の一覧をSG（=インスタンス単位FW）/ルートで一元管理</td></tr><tr><td>Route 53 Resolverルール</td><td>DNS転送ルール配布</td></tr><tr><td><b class=\"key\">IPAMプール</b>（IPAM=IPアドレス管理サービス）</td><td>CIDR払い出しの権限委譲</td></tr><tr><td>Network Firewall（=VPC向けFW）ポリシー など</td><td></td></tr></table><h5>VPC共有の役割分担</h5>\n<ul><li>所有者：VPC・サブネット・ルートテーブル・NACL・IGW（=インターネット出口）/NAT（=発信用変換）/EIGW（=IPv6発信専用出口）を管理</li>\n<li>参加者：共有サブネット内にEC2等を作成。SGは各自のもの。<b class=\"key\">サブネット変更不可</b></li>\n<li>デフォルトVPCのサブネットは共有不可。共有対象は<b>サブネット</b>であってVPC全体ではない</li></ul>\n<ul><li>ネットワークアカウントで集中管理＋IPv4/IPv6両対応 → サブネットをRAM共有、IGW/EIGW/NAT GWで外向き経路を整備</li></ul><p>プレフィックスリスト＝CIDR（IPアドレス範囲）の集合に名前を付けて再利用する機能。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>種類</td><td>カスタマー管理 / AWS管理（S3等）</td></tr><tr><td>参照先</td><td><b class=\"key\">SGルール・ルートテーブル・TGWルートテーブル</b>など</td></tr><tr><td>バージョン</td><td>変更ごとにバージョン管理、旧版へロールバック可</td></tr><tr><td>最大エントリ数</td><td>作成時に指定。SG参照時は<b class=\"key\">最大エントリ数分</b>がルール数に計上</td></tr><tr><td>共有</td><td><b class=\"key\">RAM</b>（=リソース共有）で組織/アカウントへ</td></tr></table><ul><li>オンプレIPv4一覧をバージョン管理しつつ組織内共有 → <b class=\"key\">カスタマー管理プレフィックスリスト＋RAM</b></li>\n<li>パートナーIPが増えるたびに各アカウントのSGを更新している → 共有PL（=プレフィックスリスト）をSG（=FW）が参照すれば<b class=\"key\">リスト更新だけ</b>で全SGに反映</li></ul><p><b>IPAM</b>（IP Address Manager）はIPアドレス計画・払い出し・監視を自動化。</p><table><tr><th>要素</th><th>内容</th></tr><tr><td>スコープ</td><td>プライベート / パブリック</td></tr><tr><td>プール（=CIDRの払い出し元）</td><td>階層構造。割当ルール（ネットマスク範囲・タグ必須等）</td></tr><tr><td>組織連携</td><td>委任管理者（=管理を任された別アカウント）を設定、<b class=\"key\">RAMでプール共有</b>（RAM=リソース共有）</td></tr><tr><td>監視</td><td>CIDR使用状況・<b class=\"key\">重複検出</b>・非準拠の可視化</td></tr><tr><td>BYOIP（=自社保有IPの持込）</td><td>パブリックプールで管理</td></tr></table><h5>IPAMプール由来のCIDR以外を禁止</h5>\n<ul><li><b class=\"key\">SCP</b>（=組織で許可できる操作の上限を定めるポリシー）で CreateVpc / AssociateVpcCidrBlock を拒否し、条件キー <b class=\"key\">ec2:Ipv4IpamPoolId</b> が許可プールでなければ拒否</li>\n<li>SCPはガードレール（許可の上限）で、IAMのように権限を付与しない</li></ul><h5>Direct Connect Gateway（DXGW=専用線を複数VPC/TGWへ橋渡し）と複数アカウント</h5>\n<ul><li>DXGWは<b class=\"key\">複数アカウントのVGW/TGWを関連付け</b>可能（VGW=VPC側のVPN/DX用GW、TGW=接続ハブ）（所有者側の関連付け承認）。<b>RAMではなく関連付け提案</b>で行う</li>\n<li>単一リージョンで10Gbps DX（=専用線）を複数アカウントで共有しコスト低減 → DXGW＋各アカウントのプライベートVIF（=専用線上の論理接続）/関連付け（ホスト型VIF=パートナー提供の接続の割当も可）</li></ul>\n<h5>自動化</h5><table><tr><th>要件</th><th>方法</th></tr><tr><td>新規アカウントをTGWへ自動接続</td><td>Control Tower（=マルチアカウント統制基盤）ライフサイクルイベント → <b class=\"key\">EventBridge → Lambda/CloudFormation</b>（EventBridge=イベント中継、Lambda=コード実行、CloudFormation=IaC）</td></tr><tr><td>複数アカウントへの展開</td><td><b class=\"key\">StackSets</b>（=複数アカウントへ一括展開） / CDK Pipelines（=CDKのCI/CD）</td></tr></table><ul><li>TGWは<b class=\"key\">RAM共有</b>＋自動承認で受け入れ作業を削減</li></ul>",
+     "pages": [
+      {
+       "id": "c07-l05-p01",
+       "title": "AWS RAMとVPC共有",
+       "cont": false,
+       "html": "<p><b>RAM</b>（Resource Access Manager）はリソースを他アカウント/OU（=組織単位）/組織と共有。Organizations（=複数アカウント統合管理）連携で共有有効化すると受諾不要。</p><table><tr><th>共有できる主なリソース</th><th>用途</th></tr><tr><td><b class=\"key\">サブネット</b>（VPC共有）</td><td>複数アカウントが同一VPCにリソースを作成</td></tr><tr><td><b class=\"key\">Transit Gateway</b></td><td>アカウント間でTGWを共有</td></tr><tr><td><b class=\"key\">マネージドプレフィックスリスト</b></td><td>CIDR（=IP範囲）の一覧をSG（=インスタンス単位FW）/ルートで一元管理</td></tr><tr><td>Route 53 Resolverルール</td><td>DNS転送ルール配布</td></tr><tr><td><b class=\"key\">IPAMプール</b>（IPAM=IPアドレス管理サービス）</td><td>CIDR払い出しの権限委譲</td></tr><tr><td>Network Firewall（=VPC向けFW）ポリシー など</td><td></td></tr></table><h5>VPC共有の役割分担</h5>\n<ul><li>所有者：VPC・サブネット・ルートテーブル・NACL・IGW（=インターネット出口）/NAT（=発信用変換）/EIGW（=IPv6発信専用出口）を管理</li>\n<li>参加者：共有サブネット内にEC2等を作成。SGは各自のもの。<b class=\"key\">サブネット変更不可</b></li>\n<li>デフォルトVPCのサブネットは共有不可。共有対象は<b>サブネット</b>であってVPC全体ではない</li></ul>\n<ul><li>ネットワークアカウントで集中管理＋IPv4/IPv6両対応 → サブネットをRAM共有、IGW/EIGW/NAT GWで外向き経路を整備</li></ul>",
+       "oxIds": [
+        "c07-ox-013"
+       ]
+      },
+      {
+       "id": "c07-l05-p02",
+       "title": "マネージドプレフィックスリスト",
+       "cont": false,
+       "html": "<p>プレフィックスリスト＝CIDR（IPアドレス範囲）の集合に名前を付けて再利用する機能。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>種類</td><td>カスタマー管理 / AWS管理（S3等）</td></tr><tr><td>参照先</td><td><b class=\"key\">SGルール・ルートテーブル・TGWルートテーブル</b>など</td></tr><tr><td>バージョン</td><td>変更ごとにバージョン管理、旧版へロールバック可</td></tr><tr><td>最大エントリ数</td><td>作成時に指定。SG参照時は<b class=\"key\">最大エントリ数分</b>がルール数に計上</td></tr><tr><td>共有</td><td><b class=\"key\">RAM</b>（=リソース共有）で組織/アカウントへ</td></tr></table><ul><li>オンプレIPv4一覧をバージョン管理しつつ組織内共有 → <b class=\"key\">カスタマー管理プレフィックスリスト＋RAM</b></li>\n<li>パートナーIPが増えるたびに各アカウントのSGを更新している → 共有PL（=プレフィックスリスト）をSG（=FW）が参照すれば<b class=\"key\">リスト更新だけ</b>で全SGに反映</li></ul>",
+       "oxIds": [
+        "c07-ox-014"
+       ]
+      },
+      {
+       "id": "c07-l05-p03",
+       "title": "VPC IPAMとSCP",
+       "cont": false,
+       "html": "<p><b>IPAM</b>（IP Address Manager）はIPアドレス計画・払い出し・監視を自動化。</p><table><tr><th>要素</th><th>内容</th></tr><tr><td>スコープ</td><td>プライベート / パブリック</td></tr><tr><td>プール（=CIDRの払い出し元）</td><td>階層構造。割当ルール（ネットマスク範囲・タグ必須等）</td></tr><tr><td>組織連携</td><td>委任管理者（=管理を任された別アカウント）を設定、<b class=\"key\">RAMでプール共有</b>（RAM=リソース共有）</td></tr><tr><td>監視</td><td>CIDR使用状況・<b class=\"key\">重複検出</b>・非準拠の可視化</td></tr><tr><td>BYOIP（=自社保有IPの持込）</td><td>パブリックプールで管理</td></tr></table><h5>IPAMプール由来のCIDR以外を禁止</h5>\n<ul><li><b class=\"key\">SCP</b>（=組織で許可できる操作の上限を定めるポリシー）で CreateVpc / AssociateVpcCidrBlock を拒否し、条件キー <b class=\"key\">ec2:Ipv4IpamPoolId</b> が許可プールでなければ拒否</li>\n<li>SCPはガードレール（許可の上限）で、IAMのように権限を付与しない</li></ul>",
+       "oxIds": [
+        "c07-ox-015"
+       ]
+      },
+      {
+       "id": "c07-l05-p04",
+       "title": "マルチアカウント接続の運用",
+       "cont": false,
+       "html": "<h5>Direct Connect Gateway（DXGW=専用線を複数VPC/TGWへ橋渡し）と複数アカウント</h5>\n<ul><li>DXGWは<b class=\"key\">複数アカウントのVGW/TGWを関連付け</b>可能（VGW=VPC側のVPN/DX用GW、TGW=接続ハブ）（所有者側の関連付け承認）。<b>RAMではなく関連付け提案</b>で行う</li>\n<li>単一リージョンで10Gbps DX（=専用線）を複数アカウントで共有しコスト低減 → DXGW＋各アカウントのプライベートVIF（=専用線上の論理接続）/関連付け（ホスト型VIF=パートナー提供の接続の割当も可）</li></ul>\n<h5>自動化</h5><table><tr><th>要件</th><th>方法</th></tr><tr><td>新規アカウントをTGWへ自動接続</td><td>Control Tower（=マルチアカウント統制基盤）ライフサイクルイベント → <b class=\"key\">EventBridge → Lambda/CloudFormation</b>（EventBridge=イベント中継、Lambda=コード実行、CloudFormation=IaC）</td></tr><tr><td>複数アカウントへの展開</td><td><b class=\"key\">StackSets</b>（=複数アカウントへ一括展開） / CDK Pipelines（=CDKのCI/CD）</td></tr></table><ul><li>TGWは<b class=\"key\">RAM共有</b>＋自動承認で受け入れ作業を削減</li></ul>",
+       "oxIds": [
+        "c07-ox-016"
+       ]
+      }
+     ]
+    }
+   ],
+   "ox": [
+    {
+     "id": "c07-ox-001",
+     "text": "VPC-AとVPC-B、VPC-BとVPC-Cをピアリングすれば、VPC-AとVPC-Cも通信できる。",
+     "answer": false,
+     "explain": "ピアリングは<b class=\"key\">推移的ルーティング不可</b>。A-C間にも直接のピアリングが必要。",
+     "sec": "VPCピアリングの基本と制約",
+     "lesson": "c07-l01"
+    },
+    {
+     "id": "c07-ox-002",
+     "text": "CIDRが重複するVPC同士はピアリングできない。",
+     "answer": true,
+     "explain": "重複CIDRはピアリング不可。重複時の接続はPrivateLinkを使う。",
+     "sec": "VPCピアリングの基本と制約",
+     "lesson": "c07-l01"
+    },
+    {
+     "id": "c07-ox-003",
+     "text": "CloudFormationでクロスアカウントのピアリングを作成するには、PeerRoleArnを指定する。",
+     "answer": true,
+     "explain": "相手アカウントのロールを引き受けて承諾できるようにする。ルートは別途リソースで追加。",
+     "sec": "ピアリングの運用・クロスアカウント",
+     "lesson": "c07-l01"
+    },
+    {
+     "id": "c07-ox-004",
+     "text": "別アカウントのVPCをTGWに接続するには、TGWをRAMで共有した後、利用側がアタッチメントを作成する。",
+     "answer": true,
+     "explain": "共有後、利用側が作成し、所有側で承認する流れ（自動承認設定も可）。",
+     "sec": "TGWをRAMで共有する流れ",
+     "lesson": "c07-l02"
+    },
+    {
+     "id": "c07-ox-005",
+     "text": "共有TGWに接続済みのVPCへ新AZのサブネットを追加すれば、自動的にそのAZからTGWへ通信できる。",
+     "answer": false,
+     "explain": "アタッチメントに新サブネットを明示的に追加する必要がある。",
+     "sec": "TGWアタッチメントとAZの注意点",
+     "lesson": "c07-l02"
+    },
+    {
+     "id": "c07-ox-006",
+     "text": "PrivateLinkは、接続元・先のVPC CIDRが重複していても利用できる。",
+     "answer": true,
+     "explain": "ENIでコンシューマVPC内のIPを払い出すため重複に影響されない。",
+     "sec": "PrivateLinkの構成要素",
+     "lesson": "c07-l03"
+    },
+    {
+     "id": "c07-ox-007",
+     "text": "PrivateLinkのエンドポイントサービスは、ALBを直接ターゲットにして作成する。",
+     "answer": false,
+     "explain": "エンドポイントサービスはNLB（またはGWLB）が前提。ALBを使う場合はALBをターゲットとするNLBを前段に置く。",
+     "sec": "PrivateLinkの構成要素",
+     "lesson": "c07-l03"
+    },
+    {
+     "id": "c07-ox-008",
+     "text": "新しいAZにSaaS用インターフェイスエンドポイントを作れない場合、提供側NLBがそのAZで有効になっていないことが原因となる。",
+     "answer": true,
+     "explain": "エンドポイントはサービスが提供されるAZにのみ作れる。",
+     "sec": "PrivateLinkの利用パターン",
+     "lesson": "c07-l03"
+    },
+    {
+     "id": "c07-ox-009",
+     "text": "オンプレミスからDX経由でS3へプライベートに到達するため、S3ゲートウェイエンドポイントを利用できる。",
+     "answer": false,
+     "explain": "ゲートウェイ型はVPC内からのみ。オンプレ等からは<b class=\"key\">S3インターフェイス型</b>を使う。",
+     "sec": "ゲートウェイ型とインターフェイス型",
+     "lesson": "c07-l04"
+    },
+    {
+     "id": "c07-ox-010",
+     "text": "S3とDynamoDBは、無料のゲートウェイ型エンドポイントを利用できる。",
+     "answer": true,
+     "explain": "ゲートウェイ型の対象はこの2サービス。",
+     "sec": "ゲートウェイ型とインターフェイス型",
+     "lesson": "c07-l04"
+    },
+    {
+     "id": "c07-ox-011",
+     "text": "エンドポイントのプライベートDNSを使うには、VPCのDNSサポートとDNSホスト名の両方が有効である必要がある。",
+     "answer": true,
+     "explain": "両属性が有効でないとプライベートDNS名がエンドポイントIPに解決されない。",
+     "sec": "プライベートDNSとトラブル",
+     "lesson": "c07-l04"
+    },
+    {
+     "id": "c07-ox-012",
+     "text": "スポークVPCにエンドポイントを集約するだけで、各スポークVPCのDNSは自動的に集約エンドポイントへ解決される。",
+     "answer": false,
+     "explain": "プライベートDNSは作成VPC内のみ。スポークで解決させるにはプライベートホストゾーン等でDNS解決を共有する必要がある。",
+     "sec": "エンドポイントの集約とハイブリッドDNS",
+     "lesson": "c07-l04"
+    },
+    {
+     "id": "c07-ox-013",
+     "text": "VPC共有で、参加者アカウントは共有サブネットのルートテーブルを変更できる。",
+     "answer": false,
+     "explain": "ルートテーブル・サブネット等のネットワーク設定は所有者のみ。参加者はリソース作成のみ。",
+     "sec": "AWS RAMとVPC共有",
+     "lesson": "c07-l05"
+    },
+    {
+     "id": "c07-ox-014",
+     "text": "共有したプレフィックスリストを更新すれば、それを参照する各アカウントのSGルールにも反映される。",
+     "answer": true,
+     "explain": "SGはリストを参照するため、リスト更新のみで追従する。",
+     "sec": "マネージドプレフィックスリスト",
+     "lesson": "c07-l05"
+    },
+    {
+     "id": "c07-ox-015",
+     "text": "IPAMプール以外のCIDRでVPC作成することを防ぐには、SCPで ec2:Ipv4IpamPoolId 条件を用いる。",
+     "answer": true,
+     "explain": "Organizations SCPでCreateVpc等に条件を付けて拒否する。",
+     "sec": "VPC IPAMとSCP",
+     "lesson": "c07-l05"
+    },
+    {
+     "id": "c07-ox-016",
+     "text": "Direct Connect Gatewayは、複数アカウントのVGWやTGWを関連付けられる。",
+     "answer": true,
+     "explain": "関連付け提案・承認で別アカウントのゲートウェイも関連付け可能。",
+     "sec": "マルチアカウント接続の運用",
+     "lesson": "c07-l05"
+    }
+   ],
+   "mc": [
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "3つのVPC間で、ノード同士のスループットを最大化したい。TGWやVPNのボトルネックを避けたい。最も適切な構成はどれか。",
+     "choices": [
+      "Transit Gatewayにすべてのアタッチメント",
+      "VPC間のフルメッシュVPCピアリング",
+      "VPC間をSite-to-Site VPNで接続",
+      "各VPCにNATゲートウェイを置く"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "VPCピアリングは帯域制限がなく、中継点も無いため最大スループットが得られる。3VPCならフルメッシュも現実的。推移的ルーティングは不可なので全組合せが必要。",
+     "pages": "VPCピアリングの基本と制約",
+     "id": "c07-ct-001",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "IPが顧客のVPCと重複しているSaaSを、インターネットを経由せずに顧客へ提供したい。最も適切な構成はどれか。",
+     "choices": [
+      "VPCピアリングを顧客ごとに作成",
+      "Transit Gatewayで顧客VPCを接続",
+      "サービスをNLB背後に置き、PrivateLinkのエンドポイントサービスとして公開し、顧客に接続許可を与える",
+      "顧客ごとにSite-to-Site VPNを作成"
+     ],
+     "answer": [
+      3
+     ],
+     "explain": "PrivateLinkはCIDR重複の影響を受けず、NLB背後のサービスを公開できる。ピアリング/TGWは重複CIDR不可。",
+     "pages": "PrivateLinkの構成要素\nPrivateLinkの利用パターン",
+     "id": "c07-ct-002",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "VPCに新しいAZのサブネットを追加し、そこへEC2を配置した。このVPCは共有TGWにアタッチ済みだが、新サブネットからTGW経由の通信ができない。対処はどれか。",
+     "choices": [
+      "TGWのルートテーブルにデフォルトルートを追加",
+      "アタッチメントに新しいAZのサブネットを追加する",
+      "RAM共有を再作成する",
+      "新サブネットにEIPを割り当てる"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "TGWアタッチメントは指定サブネットにENIを作る。新AZのサブネットは明示的にアタッチメントへ追加しないとそのAZから届かない。",
+     "pages": "TGWアタッチメントとAZの注意点",
+     "id": "c07-ct-003",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "プライベートサブネットのEC2から、インターネットを経由せずにS3とDynamoDB、SQSを使いたい。正しい組合せはどれか。",
+     "choices": [
+      "S3・DynamoDB・SQS すべてゲートウェイ型",
+      "S3・DynamoDBはゲートウェイ型、SQSはインターフェイス型",
+      "S3・DynamoDBはインターフェイス型、SQSはゲートウェイ型",
+      "すべてNATゲートウェイ"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "ゲートウェイ型の対象はS3とDynamoDBのみ。SQSはインターフェイス型を使う。",
+     "pages": "ゲートウェイ型とインターフェイス型",
+     "id": "c07-ct-004",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "オンプレミスから、パブリックIPを使わずにDirect ConnectまたはVPN経由でS3にアクセスしたい。VPC内EC2は引き続きコストを抑えたい。正しい構成はどれか。",
+     "choices": [
+      "S3ゲートウェイエンドポイントを作成し、オンプレのルーターから参照させる",
+      "S3インターフェイスエンドポイントを作成しオンプレDNSでそのIPに解決させる。VPC側はゲートウェイ型を継続",
+      "NATゲートウェイを追加する",
+      "S3バケットをパブリックにする"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "ゲートウェイ型はVPC外（オンプレ・ピア・TGW）から使えない。インターフェイス型ならENIのプライベートIPへDX/VPN経由で到達できる。",
+     "pages": "ゲートウェイ型とインターフェイス型\nエンドポイントの集約とハイブリッドDNS",
+     "id": "c07-ct-005",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（2つ選択）",
+     "body": "エンドポイントを導入後、VPC内からAWSサービスに接続できなくなった。復旧に必要な対応を2つ選べ。",
+     "choices": [
+      "VPCのDNSサポートとDNSホスト名を有効にし、エンドポイントのプライベートDNSを有効にする",
+      "エンドポイントのSGでTCP 443を許可する",
+      "VPCピアリングを追加する",
+      "NATゲートウェイを削除する",
+      "EIPを割り当てる"
+     ],
+     "answer": [
+      1,
+      2
+     ],
+     "explain": "プライベートDNSにはenableDnsSupport/enableDnsHostnamesが必要。インターフェイスエンドポイントのSGでHTTPS(443)を許可する。",
+     "pages": "プライベートDNSとトラブル",
+     "multi": 2,
+     "id": "c07-ct-006",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "数百のVPCがNAT経由でAWSサービスを使っている。公開エンドポイント不要・運用負荷低めで移行したい。最も適切なのはどれか。",
+     "choices": [
+      "各VPCに個別でインターフェイスエンドポイントを作成",
+      "共有サービスVPCにエンドポイントを集約し、TGW経由で共有、DNSはホストゾーン関連付け等で解決させる",
+      "全VPCをフルメッシュピアリング",
+      "全VPCにVPNを張る"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "エンドポイントを集約しTGWで共有すれば台数・コスト・運用が削減できる。DNS解決の共有が必要。",
+     "pages": "エンドポイントの集約とハイブリッドDNS",
+     "id": "c07-ct-007",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "オンプレのIPv4リスト（頻繁に更新）をバージョン管理し、組織内の全アカウントのSGで共通利用したい。最も適切なのはどれか。",
+     "choices": [
+      "各アカウントのSGに手動でCIDRを入力",
+      "カスタマー管理プレフィックスリストを作り、RAMで組織に共有してSGから参照する",
+      "S3にリストを置きLambdaで毎日更新",
+      "Route 53に登録"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "プレフィックスリストはバージョン管理でき、RAMで共有しSGから参照可能。更新はリストのみで全SGに反映。",
+     "pages": "マネージドプレフィックスリスト",
+     "id": "c07-ct-008",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "組織内のアカウントが、割り当て済みIPAMプール由来以外のCIDRでVPCを作れないようにしたい。最も適切な方法はどれか。",
+     "choices": [
+      "IPAMプールをRAMで共有するだけ",
+      "Organizations SCPで、IPAMプールIDの条件（ec2:Ipv4IpamPoolId）を満たさない CreateVpc / AssociateVpcCidrBlock を拒否する",
+      "CloudWatchアラームで通知する",
+      "各アカウントのIAMユーザーに口頭で周知"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "RAM共有は利用可能にするだけで強制はできない。SCPで条件キーによる拒否を行うとガードレールになる。",
+     "pages": "VPC IPAMとSCP",
+     "id": "c07-ct-009",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    },
+    {
+     "lead": "次の問いに答えなさい。（3つ選択）",
+     "body": "ネットワークアカウントでVPCを集中管理し、他チームのアカウントにIPv4/IPv6の外向き通信環境を提供したい。適切な対応を3つ選べ。",
+     "choices": [
+      "IPv4/IPv6対応のVPCとサブネットを作成する",
+      "サブネットをAWS RAMで他アカウントに共有する",
+      "各チームのアカウントでVPCピアリングを承諾する",
+      "IPv6にはEgress-only IGW、IPv4にはNAT GWで外向き経路を作る",
+      "サブネットごとにDirect Connectを引く"
+     ],
+     "answer": [
+      1,
+      2,
+      4
+     ],
+     "explain": "VPC共有（サブネットのRAM共有）で集中管理でき、外向きはIPv4=NAT GW、IPv6=Egress-only IGWで構成する。",
+     "pages": "AWS RAMとVPC共有",
+     "multi": 3,
+     "id": "c07-ct-010",
+     "chapter": "マルチアカウント・共有・PrivateLink・エンドポイント"
+    }
+   ]
+  },
+  {
+   "no": 8,
+   "title": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）",
+   "headingCount": 4,
+   "basePages": 0,
+   "lessons": [
+    {
+     "id": "c08-l01",
+     "title": "IPv6",
+     "sections": [
+      "VPCのIPv6基礎",
+      "デュアルスタックとIPv6専用サブネット",
+      "ハイブリッド接続のIPv6対応"
+     ],
+     "html": "<p>IPv6はVPCに追加する形（IPv4は無効化不可）で、<b>デュアルスタック</b>（=IPv4とIPv6の併用）が基本。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>VPC CIDR</td><td>Amazon提供 <b class=\"key\">/56</b>（またはBYOIP=自社IP持込/IPAM=IP管理サービス）</td></tr><tr><td>サブネット</td><td><b class=\"key\">/64</b></td></tr><tr><td>アドレス性質</td><td><b class=\"key\">すべてグローバル（パブリック）</b>。NAT不要</td></tr><tr><td>インターネット向け</td><td>IGW（=インターネット出口。双方向）／Egress-only IGW（=IPv6発信専用の出口）</td></tr><tr><td>ルート</td><td>IPv6宛 ::/0（=IPv6の全宛先）を IGW または EIGW へ</td></tr><tr><td>SG/NACL（=インスタンス/サブネット単位FW）</td><td>IPv6用のルールを別途追加（IPv4ルールは適用されない）</td></tr></table><ul><li>プライベートサブネットで<b class=\"key\">発信のみ許可・着信不可</b> → Egress-only IGW作成＋::/0ルート</li>\n<li>EIGWは<b class=\"key\">IPv6専用・ステートフル</b>（ステートフル=戻り通信を自動許可）。IPv4にはNAT GW（=発信用アドレス変換）</li></ul><h5>デュアルスタック化の手順</h5>\n<ul><li>① VPCにIPv6 CIDRを関連付け → ② サブネットに/64を割当 → ③ ENI（=仮想NIC）にIPv6割当 → ④ ルートテーブルに ::/0 → ⑤ SG/NACLにIPv6ルール</li>\n<li>IPv4が枯渇した環境 → <b class=\"key\">セカンダリIPv4を持つサブネット</b>を作りIPv6 CIDRを関連付けてASG（=台数自動増減）等を移行</li></ul>\n<h5>IPv6専用サブネット</h5>\n<ul><li>Nitro（=AWSの仮想化基盤）インスタンスで利用可。IPv4アドレスなし</li>\n<li>IPv4のみのサービスへは <b class=\"key\">DNS64</b>（=IPv4専用の宛先を合成IPv6アドレスで返すDNS。サブネットで有効化）＋<b class=\"key\">NAT64</b>（=IPv6→IPv4の変換。NAT GW）</li>\n<li>ルート：<b class=\"key\">64:ff9b::/96 → NAT GW</b>（64:ff9b::/96=NAT64用の予約範囲）</li></ul>\n<h5>NLB（=TCP/UDP負荷分散）のデュアルスタック</h5>\n<ul><li>IPv6が届かない場合：サブネットのIPv6 CIDR・ターゲット側のIPv6アドレス・<b class=\"key\">ルートテーブルのIPv6ルート</b>・SG/NACLを確認</li></ul><p>接続方式ごとのIPv6対応。</p><table><tr><th>接続</th><th>IPv6</th></tr><tr><td>Direct Connect（=専用線）VIF（=論理接続）</td><td>VIFごとに<b class=\"key\">IPv4とIPv6のBGPピア</b>（BGP=経路情報交換）を持てる（プライベート/パブリック/トランジット）</td></tr><tr><td>Site-to-Site VPN（=暗号化接続。<b class=\"key\">TGW</b>=接続ハブに終端）</td><td>IPv6対応（内側IPv6=トンネル内の通信がIPv6）。<b class=\"key\">IP版は既存接続で変更不可</b>→新規作成</td></tr><tr><td>Site-to-Site VPN（VGW=VPC側のVPN/DX用GW）</td><td>VPN経由のIPv6は非対応</td></tr><tr><td>VPCピアリング</td><td>IPv6対応</td></tr><tr><td>TGWピアリング（=TGW間接続）</td><td>対応</td></tr></table><ul><li>VGW+VPNのVPCをIPv6対応にしたい → 各リージョンに<b class=\"key\">TGW</b>＋TGWピアリング、IPv4/IPv6対応VPNを<b class=\"key\">TGWへ新規作成</b></li>\n<li>DX+バックアップVPNをデュアルスタック化 → 新VPN作成後に旧VPN削除、VIFにIPv6を追加（またはデュアルスタックの新VIF）</li>\n<li>冗長DX 2本 → 各接続にVIFを構成し、IPv4/IPv6両アドレスファミリをカバー</li>\n<li>TGW構成のまま発信専用IPv6 → トランジットVIF（=TGW向け論理接続）にIPv6 BGPピア追加＋VPN IPv6化＋EIGW（=IPv6発信専用出口）追加</li></ul>",
+     "pages": [
+      {
+       "id": "c08-l01-p01",
+       "title": "VPCのIPv6基礎",
+       "cont": false,
+       "html": "<p>IPv6はVPCに追加する形（IPv4は無効化不可）で、<b>デュアルスタック</b>（=IPv4とIPv6の併用）が基本。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>VPC CIDR</td><td>Amazon提供 <b class=\"key\">/56</b>（またはBYOIP=自社IP持込/IPAM=IP管理サービス）</td></tr><tr><td>サブネット</td><td><b class=\"key\">/64</b></td></tr><tr><td>アドレス性質</td><td><b class=\"key\">すべてグローバル（パブリック）</b>。NAT不要</td></tr><tr><td>インターネット向け</td><td>IGW（=インターネット出口。双方向）／Egress-only IGW（=IPv6発信専用の出口）</td></tr><tr><td>ルート</td><td>IPv6宛 ::/0（=IPv6の全宛先）を IGW または EIGW へ</td></tr><tr><td>SG/NACL（=インスタンス/サブネット単位FW）</td><td>IPv6用のルールを別途追加（IPv4ルールは適用されない）</td></tr></table><ul><li>プライベートサブネットで<b class=\"key\">発信のみ許可・着信不可</b> → Egress-only IGW作成＋::/0ルート</li>\n<li>EIGWは<b class=\"key\">IPv6専用・ステートフル</b>（ステートフル=戻り通信を自動許可）。IPv4にはNAT GW（=発信用アドレス変換）</li></ul>",
+       "oxIds": [
+        "c08-ox-001",
+        "c08-ox-002"
+       ]
+      },
+      {
+       "id": "c08-l01-p02",
+       "title": "デュアルスタックとIPv6専用サブネット",
+       "cont": false,
+       "html": "<h5>デュアルスタック化の手順</h5>\n<ul><li>① VPCにIPv6 CIDRを関連付け → ② サブネットに/64を割当 → ③ ENI（=仮想NIC）にIPv6割当 → ④ ルートテーブルに ::/0 → ⑤ SG/NACLにIPv6ルール</li>\n<li>IPv4が枯渇した環境 → <b class=\"key\">セカンダリIPv4を持つサブネット</b>を作りIPv6 CIDRを関連付けてASG（=台数自動増減）等を移行</li></ul>\n<h5>IPv6専用サブネット</h5>\n<ul><li>Nitro（=AWSの仮想化基盤）インスタンスで利用可。IPv4アドレスなし</li>\n<li>IPv4のみのサービスへは <b class=\"key\">DNS64</b>（=IPv4専用の宛先を合成IPv6アドレスで返すDNS。サブネットで有効化）＋<b class=\"key\">NAT64</b>（=IPv6→IPv4の変換。NAT GW）</li>\n<li>ルート：<b class=\"key\">64:ff9b::/96 → NAT GW</b>（64:ff9b::/96=NAT64用の予約範囲）</li></ul>\n<h5>NLB（=TCP/UDP負荷分散）のデュアルスタック</h5>\n<ul><li>IPv6が届かない場合：サブネットのIPv6 CIDR・ターゲット側のIPv6アドレス・<b class=\"key\">ルートテーブルのIPv6ルート</b>・SG/NACLを確認</li></ul>",
+       "oxIds": [
+        "c08-ox-003"
+       ]
+      },
+      {
+       "id": "c08-l01-p03",
+       "title": "ハイブリッド接続のIPv6対応",
+       "cont": false,
+       "html": "<p>接続方式ごとのIPv6対応。</p><table><tr><th>接続</th><th>IPv6</th></tr><tr><td>Direct Connect（=専用線）VIF（=論理接続）</td><td>VIFごとに<b class=\"key\">IPv4とIPv6のBGPピア</b>（BGP=経路情報交換）を持てる（プライベート/パブリック/トランジット）</td></tr><tr><td>Site-to-Site VPN（=暗号化接続。<b class=\"key\">TGW</b>=接続ハブに終端）</td><td>IPv6対応（内側IPv6=トンネル内の通信がIPv6）。<b class=\"key\">IP版は既存接続で変更不可</b>→新規作成</td></tr><tr><td>Site-to-Site VPN（VGW=VPC側のVPN/DX用GW）</td><td>VPN経由のIPv6は非対応</td></tr><tr><td>VPCピアリング</td><td>IPv6対応</td></tr><tr><td>TGWピアリング（=TGW間接続）</td><td>対応</td></tr></table><ul><li>VGW+VPNのVPCをIPv6対応にしたい → 各リージョンに<b class=\"key\">TGW</b>＋TGWピアリング、IPv4/IPv6対応VPNを<b class=\"key\">TGWへ新規作成</b></li>\n<li>DX+バックアップVPNをデュアルスタック化 → 新VPN作成後に旧VPN削除、VIFにIPv6を追加（またはデュアルスタックの新VIF）</li>\n<li>冗長DX 2本 → 各接続にVIFを構成し、IPv4/IPv6両アドレスファミリをカバー</li>\n<li>TGW構成のまま発信専用IPv6 → トランジットVIFにIPv6 BGPピア追加＋VPN IPv6化＋EIGW（=IPv6発信専用出口）追加</li></ul>",
+       "oxIds": [
+        "c08-ox-004",
+        "c08-ox-005"
+       ],
+       "diagram": "@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/all.puml>\n!include <awslib/NetworkingContentDelivery/all.puml>\nrectangle \"オンプレミス\" {\n  VPCCustomerGateway(cgw, \"ルーター\", \" \")\n}\nTransitGateway(tgw, \"Transit Gateway\", \" \")\nrectangle \"VPC (デュアルスタック)\" {\n  EC2(ec2, \"EC2\", \" \")\n  VPCInternetGateway(eigw, \"Egress-only IGW\", \" \")\n}\ncgw -right-> tgw : Transit VIF(IPv4/IPv6 BGPピア)\\nまたはVPN(IPv6対応)\ntgw -right-> ec2\nec2 -down-> eigw : IPv6発信のみ\n@enduml"
+      }
+     ]
+    },
+    {
+     "id": "c08-l02",
+     "title": "NAT・EIP・DHCP・DNS",
+     "sections": [
+      "NAT ゲートウェイ",
+      "Elastic IPとBYOIP",
+      "DHCPオプションセットとDNS"
+     ],
+     "html": "<p>NAT（=IPアドレス変換）でプライベートサブネットからのIPv4発信を許可し、着信接続は受けない。</p><table><tr><th>項目</th><th>NAT Gateway</th><th>NATインスタンス</th></tr><tr><td>管理</td><td>マネージド・冗長はAZ内</td><td>自己管理（SG・パッチ）</td></tr><tr><td>帯域</td><td>自動スケール（最大100Gbps）</td><td>インスタンスサイズ依存</td></tr><tr><td>ソース/宛先チェック（=自分宛以外を破棄する既定動作）</td><td>不要</td><td><b class=\"key\">無効化が必須</b></td></tr><tr><td>EIP（=固定パブリックIP）</td><td>パブリックNATは<b class=\"key\">EIP必須</b></td><td>EIPまたはパブリックIP</td></tr><tr><td>ポートフォワード（=特定ポートを内部へ転送）/SG（=FW）</td><td>SG不可（NACLは可）</td><td>可</td></tr></table><ul><li><b class=\"key\">AZ単位</b>の配置。AZ障害対策は各AZに作成し、同一AZのルートテーブルへ</li>\n<li>プライベートNAT GW：重複CIDRへのNAT・オンプレ/他VPC向けIP変換（IGW不要）</li>\n<li>コスト：S3/DynamoDBは<b class=\"key\">ゲートウェイエンドポイント</b>（=S3/DynamoDB用の無料VPC出口）でNAT経由を回避</li>\n<li>ポート枯渇・アイドル切断の対処は第6章のメトリクスを参照</li></ul><p>EIP＝アカウントに割り当てる固定のパブリックIPv4。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>割り当て</td><td>インスタンス/ENIに<b class=\"key\">関連付け・再関連付け</b>（別インスタンスへ移せる）</td></tr><tr><td>課金</td><td><b class=\"key\">すべてのパブリックIPv4が時間課金</b>（使用/未使用を問わず）</td></tr><tr><td>クォータ</td><td>リージョンごとの上限あり（緩和申請可）</td></tr><tr><td>BYOIP</td><td>自社保有のIPレンジをAWSに持ち込み、そこからEIPを払い出し</td></tr><tr><td>IPAM（=IPアドレス管理サービス）</td><td>パブリックIPプールでBYOIPを管理</td></tr></table><ul><li>ASG（=台数自動増減）でネットワークアプライアンス（=FW等の仮想機器）をHA（=高可用）運用＋BYOIPのEIPを公開用に使う → 起動時に<b class=\"key\">cloud-init（ユーザーデータ）</b>（=起動時の初期化スクリプト）でセカンダリENI（=追加の仮想NIC）を接続し、EIPを関連付ける（障害時は別インスタンスへ付け替え）。ライフサイクルフック（=ASGの起動/終了時に処理を挟む）＋Lambda（=コード実行）で関連付ける方法もある</li>\n<li>EIPはリージョン内の単位。リージョンを跨ぐ固定IPは<b>Global Accelerator</b>（=世界のエッジで同一固定IPを受ける。アニーキャストIP）</li></ul><h5>DHCPオプションセット（DHCP=IP/DNS設定の自動配布）</h5><table><tr><th>項目</th><th>内容</th></tr><tr><td>設定項目</td><td>domain-name-servers / domain-name / ntp-servers（=時刻同期） / netbios-name-servers / netbios-node-type（NetBIOS=旧Windowsの名前解決）</td></tr><tr><td>適用</td><td>VPCに<b class=\"key\">1つ</b>関連付け</td></tr><tr><td>変更</td><td>作成後に<b class=\"key\">編集不可</b>。新規作成→VPCに関連付け替え（リース更新=設定の再取得で反映）</td></tr><tr><td>既定</td><td>AmazonProvidedDNS（=AWS標準DNS。VPCのCIDR+2のアドレス）</td></tr></table><h5>VPCのDNS属性</h5>\n<ul><li><b class=\"key\">enableDnsSupport</b>：Amazon DNS（リゾルバ）を有効化</li>\n<li><b class=\"key\">enableDnsHostnames</b>：パブリックIP付きインスタンスにDNS名付与。プライベートDNS（エンドポイント/PHZ=VPC内限定のDNSゾーン）の前提</li>\n<li>ハイブリッドDNSは<b class=\"key\">Route 53 Resolver</b>（=VPCのDNS解決）のインバウンド（=外→VPC）/アウトバウンド（=VPC→外）エンドポイント＋転送ルール。独自DNSを指定する場合はDHCPオプションセットでDNSサーバーを設定</li></ul>",
+     "pages": [
+      {
+       "id": "c08-l02-p01",
+       "title": "NAT ゲートウェイ",
+       "cont": false,
+       "html": "<p>NAT（=IPアドレス変換）でプライベートサブネットからのIPv4発信を許可し、着信接続は受けない。</p><table><tr><th>項目</th><th>NAT Gateway</th><th>NATインスタンス</th></tr><tr><td>管理</td><td>マネージド・冗長はAZ内</td><td>自己管理（SG・パッチ）</td></tr><tr><td>帯域</td><td>自動スケール（最大100Gbps）</td><td>インスタンスサイズ依存</td></tr><tr><td>ソース/宛先チェック（=自分宛以外を破棄する既定動作）</td><td>不要</td><td><b class=\"key\">無効化が必須</b></td></tr><tr><td>EIP（=固定パブリックIP）</td><td>パブリックNATは<b class=\"key\">EIP必須</b></td><td>EIPまたはパブリックIP</td></tr><tr><td>ポートフォワード（=特定ポートを内部へ転送）/SG（=FW）</td><td>SG不可（NACLは可）</td><td>可</td></tr></table><ul><li><b class=\"key\">AZ単位</b>の配置。AZ障害対策は各AZに作成し、同一AZのルートテーブルへ</li>\n<li>プライベートNAT GW：重複CIDRへのNAT・オンプレ/他VPC向けIP変換（IGW不要）</li>\n<li>コスト：S3/DynamoDBは<b class=\"key\">ゲートウェイエンドポイント</b>（=S3/DynamoDB用の無料VPC出口）でNAT経由を回避</li>\n<li>ポート枯渇・アイドル切断の対処は第6章のメトリクスを参照</li></ul>",
+       "oxIds": [
+        "c08-ox-006"
+       ]
+      },
+      {
+       "id": "c08-l02-p02",
+       "title": "Elastic IPとBYOIP",
+       "cont": false,
+       "html": "<p>EIP＝アカウントに割り当てる固定のパブリックIPv4。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>割り当て</td><td>インスタンス/ENIに<b class=\"key\">関連付け・再関連付け</b>（別インスタンスへ移せる）</td></tr><tr><td>課金</td><td><b class=\"key\">すべてのパブリックIPv4が時間課金</b>（使用/未使用を問わず）</td></tr><tr><td>クォータ</td><td>リージョンごとの上限あり（緩和申請可）</td></tr><tr><td>BYOIP</td><td>自社保有のIPレンジをAWSに持ち込み、そこからEIPを払い出し</td></tr><tr><td>IPAM（=IPアドレス管理サービス）</td><td>パブリックIPプールでBYOIPを管理</td></tr></table><ul><li>ASG（=台数自動増減）でネットワークアプライアンス（=FW等の仮想機器）をHA（=高可用）運用＋BYOIPのEIPを公開用に使う → 起動時に<b class=\"key\">cloud-init（ユーザーデータ）</b>（=起動時の初期化スクリプト）でセカンダリENI（=追加の仮想NIC）を接続し、EIPを関連付ける（障害時は別インスタンスへ付け替え）。ライフサイクルフック（=ASGの起動/終了時に処理を挟む）＋Lambda（=コード実行）で関連付ける方法もある</li>\n<li>EIPはリージョン内の単位。リージョンを跨ぐ固定IPは<b>Global Accelerator</b>（=世界のエッジで同一固定IPを受ける。アニーキャストIP）</li></ul>",
+       "oxIds": [
+        "c08-ox-007"
+       ]
+      },
+      {
+       "id": "c08-l02-p03",
+       "title": "DHCPオプションセットとDNS",
+       "cont": false,
+       "html": "<h5>DHCPオプションセット（DHCP=IP/DNS設定の自動配布）</h5><table><tr><th>項目</th><th>内容</th></tr><tr><td>設定項目</td><td>domain-name-servers / domain-name / ntp-servers（=時刻同期） / netbios-name-servers / netbios-node-type（NetBIOS=旧Windowsの名前解決）</td></tr><tr><td>適用</td><td>VPCに<b class=\"key\">1つ</b>関連付け</td></tr><tr><td>変更</td><td>作成後に<b class=\"key\">編集不可</b>。新規作成→VPCに関連付け替え（リース更新=設定の再取得で反映）</td></tr><tr><td>既定</td><td>AmazonProvidedDNS（=AWS標準DNS。VPCのCIDR+2のアドレス）</td></tr></table><h5>VPCのDNS属性</h5>\n<ul><li><b class=\"key\">enableDnsSupport</b>：Amazon DNS（リゾルバ）を有効化</li>\n<li><b class=\"key\">enableDnsHostnames</b>：パブリックIP付きインスタンスにDNS名付与。プライベートDNS（エンドポイント/PHZ=VPC内限定のDNSゾーン）の前提</li>\n<li>ハイブリッドDNSは<b class=\"key\">Route 53 Resolver</b>（=VPCのDNS解決）のインバウンド（=外→VPC）/アウトバウンド（=VPC→外）エンドポイント＋転送ルール。独自DNSを指定する場合はDHCPオプションセットでDNSサーバーを設定</li></ul>",
+       "oxIds": [
+        "c08-ox-008"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "c08-l03",
+     "title": "MTUと性能",
+     "sections": [
+      "MTUの全体像",
+      "拡張ネットワーキングとEFA",
+      "プレイスメントグループ"
+     ],
+     "html": "<p>MTU（=1パケットで送れる最大バイト数）は経路上の<b>最小MTU</b>が実効値。大きいフレームは経路全体が対応しないと失敗する。</p><table><tr><th>経路</th><th>MTU</th></tr><tr><td>VPC内・同一リージョンのピアリング</td><td><b class=\"key\">9001</b>（ジャンボ=1500超の大型パケット）</td></tr><tr><td>リージョン間ピアリング</td><td>8500</td></tr><tr><td>Transit Gateway（VPC/DX/ピアリングアタッチメント=TGWへの接続）</td><td><b class=\"key\">8500</b></td></tr><tr><td>Site-to-Site VPN</td><td>1500未満（ESP=IPsecの暗号化ヘッダ分のオーバーヘッドあり）</td></tr><tr><td>インターネット/IGW宛</td><td>1500</td></tr><tr><td>Direct Connect（=専用線）プライベートVIF（=論理接続）</td><td>9001（既定1500、変更可）</td></tr><tr><td>Direct Connect トランジットVIF</td><td>8500</td></tr><tr><td>Direct Connect パブリックVIF</td><td>1500</td></tr></table><ul><li><b class=\"key\">パスMTUディスカバリ（PMTUD）</b>（=経路の最大MTUを自動検出）：ICMP（=制御用メッセージ）「Fragmentation Needed（Type3/Code4）」をSG/NACLで許可。IPv6ではルーターが断片化しないため特に重要</li>\n<li>VPN/インターネット経由で大容量転送が一部失敗 → ジャンボ前提が原因。<b class=\"key\">MSSクランプ</b>（=TCPの最大データ長を絞る）/MTU 1500統一で対処</li>\n<li>クラスタープレイスメントグループ（=同一AZ内で近接配置）内はジャンボで効率UP</li></ul><p>インスタンスのネットワーク性能の要素。</p><table><tr><th>要素</th><th>内容</th></tr><tr><td><b class=\"key\">拡張ネットワーキング</b></td><td>ENA（=高性能な仮想NICドライバ。最大100Gbps級）。低遅延・高PPS（=秒間パケット数）・低ジッタ（=遅延のばらつき小）</td></tr><tr><td>インスタンスサイズ</td><td><b class=\"key\">サイズが大きいほど帯域/PPSが増える</b></td></tr><tr><td><b class=\"key\">EFA</b></td><td>OSバイパスでHPC（=高性能計算）/ML（=機械学習）の低遅延通信（MPI/NCCL=並列計算用の通信ライブラリ）。ENAの機能を含む</td></tr><tr><td>ENA Express</td><td>単一フロー帯域を拡大（同一AZ内）</td></tr><tr><td>単一フロー上限</td><td>配置グループ外 5Gbps／クラスタープレイスメントグループ内 10Gbps</td></tr><tr><td>診断</td><td>ethtool（=Linuxの診断コマンド）の *_allowance_exceeded 統計（=割当超過の回数。bw=帯域/pps=パケット数/conntrack=接続追跡数）</td></tr></table><ul><li>VPCからオンプレ向け全通信がセキュリティアプライアンス（=FW等の仮想機器）を通る構成で性能を上げる → <b class=\"key\">拡張ネットワーキング対応タイプ＋インスタンスサイズ拡大</b></li>\n<li>HPC：<b class=\"key\">クラスタープレイスメントグループ</b>（=同一AZで近接配置）の同一サブネットにEFA対応インスタンス</li></ul><p>プレイスメントグループ＝インスタンスの物理配置を制御する設定。</p><table><tr><th>種類</th><th>特徴</th><th>用途</th></tr><tr><td><b class=\"key\">クラスター</b></td><td>同一AZ内の近接配置。低遅延・高スループット</td><td>HPC（=高性能計算）・密結合（=ノード間通信が多い）</td></tr><tr><td><b class=\"key\">パーティション</b></td><td>ラックを分離したパーティション</td><td>Hadoop/Cassandra（=分散処理/分散DB）等</td></tr><tr><td><b class=\"key\">スプレッド</b></td><td>別ラックに最大7台/AZ</td><td>重要な少数インスタンス</td></tr></table><ul><li>クラスターは<b class=\"key\">単一AZ</b>。キャパシティ不足を避けるため同種インスタンスで一括起動が推奨</li>\n<li>ネットワーク性能向上が目的ならクラスター、障害分離が目的ならスプレッド/パーティション</li></ul>",
+     "pages": [
+      {
+       "id": "c08-l03-p01",
+       "title": "MTUの全体像",
+       "cont": false,
+       "html": "<p>MTU（=1パケットで送れる最大バイト数）は経路上の<b>最小MTU</b>が実効値。大きいフレームは経路全体が対応しないと失敗する。</p><table><tr><th>経路</th><th>MTU</th></tr><tr><td>VPC内・同一リージョンのピアリング</td><td><b class=\"key\">9001</b>（ジャンボ=1500超の大型パケット）</td></tr><tr><td>リージョン間ピアリング</td><td>8500</td></tr><tr><td>Transit Gateway（VPC/DX/ピアリングアタッチメント=TGWへの接続）</td><td><b class=\"key\">8500</b></td></tr><tr><td>Site-to-Site VPN</td><td>1500未満（ESP=IPsecの暗号化ヘッダ分のオーバーヘッドあり）</td></tr><tr><td>インターネット/IGW宛</td><td>1500</td></tr><tr><td>Direct Connect（=専用線）プライベートVIF（=論理接続）</td><td>9001（既定1500、変更可）</td></tr><tr><td>Direct Connect トランジットVIF</td><td>8500</td></tr><tr><td>Direct Connect パブリックVIF</td><td>1500</td></tr></table><ul><li><b class=\"key\">パスMTUディスカバリ（PMTUD）</b>（=経路の最大MTUを自動検出）：ICMP（=制御用メッセージ）「Fragmentation Needed（Type3/Code4）」をSG/NACLで許可。IPv6ではルーターが断片化しないため特に重要</li>\n<li>VPN/インターネット経由で大容量転送が一部失敗 → ジャンボ前提が原因。<b class=\"key\">MSSクランプ</b>（=TCPの最大データ長を絞る）/MTU 1500統一で対処</li>\n<li>クラスタープレイスメントグループ（=同一AZ内で近接配置）内はジャンボで効率UP</li></ul>",
+       "oxIds": [
+        "c08-ox-009",
+        "c08-ox-010"
+       ]
+      },
+      {
+       "id": "c08-l03-p02",
+       "title": "拡張ネットワーキングとEFA",
+       "cont": false,
+       "html": "<p>インスタンスのネットワーク性能の要素。</p><table><tr><th>要素</th><th>内容</th></tr><tr><td><b class=\"key\">拡張ネットワーキング</b></td><td>ENA（=高性能な仮想NICドライバ。最大100Gbps級）。低遅延・高PPS（=秒間パケット数）・低ジッタ（=遅延のばらつき小）</td></tr><tr><td>インスタンスサイズ</td><td><b class=\"key\">サイズが大きいほど帯域/PPSが増える</b></td></tr><tr><td><b class=\"key\">EFA</b></td><td>OSバイパスでHPC（=高性能計算）/ML（=機械学習）の低遅延通信（MPI/NCCL=並列計算用の通信ライブラリ）。ENAの機能を含む</td></tr><tr><td>ENA Express</td><td>単一フロー帯域を拡大（同一AZ内）</td></tr><tr><td>単一フロー上限</td><td>配置グループ外 5Gbps／クラスタープレイスメントグループ内 10Gbps</td></tr><tr><td>診断</td><td>ethtool（=Linuxの診断コマンド）の *_allowance_exceeded 統計（=割当超過の回数。bw=帯域/pps=パケット数/conntrack=接続追跡数）</td></tr></table><ul><li>VPCからオンプレ向け全通信がセキュリティアプライアンス（=FW等の仮想機器）を通る構成で性能を上げる → <b class=\"key\">拡張ネットワーキング対応タイプ＋インスタンスサイズ拡大</b></li>\n<li>HPC：<b class=\"key\">クラスタープレイスメントグループ</b>（=同一AZで近接配置）の同一サブネットにEFA対応インスタンス</li></ul>",
+       "oxIds": [
+        "c08-ox-011"
+       ]
+      },
+      {
+       "id": "c08-l03-p03",
+       "title": "プレイスメントグループ",
+       "cont": false,
+       "html": "<p>プレイスメントグループ＝インスタンスの物理配置を制御する設定。</p><table><tr><th>種類</th><th>特徴</th><th>用途</th></tr><tr><td><b class=\"key\">クラスター</b></td><td>同一AZ内の近接配置。低遅延・高スループット</td><td>HPC（=高性能計算）・密結合（=ノード間通信が多い）</td></tr><tr><td><b class=\"key\">パーティション</b></td><td>ラックを分離したパーティション</td><td>Hadoop/Cassandra（=分散処理/分散DB）等</td></tr><tr><td><b class=\"key\">スプレッド</b></td><td>別ラックに最大7台/AZ</td><td>重要な少数インスタンス</td></tr></table><ul><li>クラスターは<b class=\"key\">単一AZ</b>。キャパシティ不足を避けるため同種インスタンスで一括起動が推奨</li>\n<li>ネットワーク性能向上が目的ならクラスター、障害分離が目的ならスプレッド/パーティション</li></ul>",
+       "oxIds": []
+      }
+     ]
+    },
+    {
+     "id": "c08-l04",
+     "title": "IaC・マルチキャスト・ハイブリッドストレージ",
+     "sections": [
+      "CloudFormation / CDK",
+      "Transit Gatewayマルチキャスト",
+      "Storage Gatewayのネットワーク"
+     ],
+     "html": "<h5>VGW + VPN + ルートでロールバックする（CloudFormation=インフラをコードで構築）</h5>\n<ul><li>VPCへのVGW（=VPN/DX用のVPC側GW）アタッチ（<b class=\"key\">VPCGatewayAttachment</b>）完了前にルート/ルート伝播を作ると失敗</li>\n<li>対策：ルート/<b class=\"key\">VPNGatewayRoutePropagation</b>側に<b class=\"key\">DependsOn</b>（=作成順序の明示）でアタッチメントを指定</li>\n<li>IGW（=インターネット出口）も同様（ルートはIGWアタッチ後）</li></ul>\n<h5>CDK（=プログラム言語でCloudFormationを生成するツール）</h5><table><tr><th>課題</th><th>方法</th></tr><tr><td>環境差分（アカウント/リージョン）</td><td>スタックの<b>env</b>、<b class=\"key\">コンテキスト</b>（=cdk.jsonの設定値）・環境変数で吸収</td></tr><tr><td>多環境への自動配備</td><td>共有アカウントの<b class=\"key\">CDK Pipelines</b>（=CDK用CI/CD）から各環境へ（クロスアカウントはbootstrap=CDK用初期リソース作成が必要）</td></tr><tr><td>クロスアカウントのピアリング</td><td>PeerRoleArn＋ルートリソース（第7章）</td></tr></table><ul><li>共有部品は手作業にせず、コードで再現可能に管理</li></ul><p>TGW（=VPC/オンプレを束ねる接続ハブ）は<b>マルチキャスト</b>（1対多）に対応。株式配信などに利用。</p><table><tr><th>設定要素</th><th>内容</th></tr><tr><td>TGW</td><td>作成時にマルチキャストサポートを<b class=\"key\">有効化</b></td></tr><tr><td>マルチキャストドメイン（=配信グループの範囲）</td><td><b class=\"key\">VPCアタッチメントを関連付け</b>、対象サブネットを関連付け</td></tr><tr><td>グループメンバー/ソース</td><td><b class=\"key\">IGMPv2</b>（=グループ参加管理プロトコル。動的）または<b class=\"key\">静的</b>登録（受信ENI=仮想NIC）</td></tr><tr><td>SG（=FW）</td><td>ソース/メンバーの<b class=\"key\">UDPトラフィック</b>を許可</td></tr><tr><td>インスタンス</td><td>Nitro（=AWSの仮想化基盤）が前提</td></tr></table><ul><li>別VPCの受信側へ届ける → 受信ENIをグループに登録、ドメインへアタッチメント/サブネットを関連付け、SGでUDP許可</li>\n<li>マルチキャストはUDPベース（TCP不可）</li></ul><p>Storage Gateway＝オンプレとAWSストレージを橋渡しするハイブリッドストレージ。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>タイプ</td><td>S3ファイル / FSxファイル（FSx=マネージドファイルサーバー） / <b class=\"key\">テープ</b>（=仮想テープでバックアップ） / ボリューム（=ブロックストレージ）</td></tr><tr><td>接続</td><td><b class=\"key\">インターネット</b>、<b class=\"key\">DX（パブリックVIF）</b>（DX=専用線、VIF=論理接続）、VPCエンドポイント（PrivateLink=VPC内にサービスの入口を作る仕組み）</td></tr><tr><td>ゲートウェイ形態</td><td>仮想アプライアンス / ハードウェア / EC2</td></tr></table><ul><li>テープバックアップ置き換えの<b class=\"key\">初期テスト</b>は既存のインターネット接続で十分。専用線不要で最小コスト</li>\n<li>閉域化したい場合は<b class=\"key\">VPCエンドポイント</b>経由（DX/VPN上）</li></ul>",
+     "pages": [
+      {
+       "id": "c08-l04-p01",
+       "title": "CloudFormation / CDK",
+       "cont": false,
+       "html": "<h5>VGW + VPN + ルートでロールバックする（CloudFormation=インフラをコードで構築）</h5>\n<ul><li>VPCへのVGW（=VPN/DX用のVPC側GW）アタッチ（<b class=\"key\">VPCGatewayAttachment</b>）完了前にルート/ルート伝播を作ると失敗</li>\n<li>対策：ルート/<b class=\"key\">VPNGatewayRoutePropagation</b>側に<b class=\"key\">DependsOn</b>（=作成順序の明示）でアタッチメントを指定</li>\n<li>IGW（=インターネット出口）も同様（ルートはIGWアタッチ後）</li></ul>\n<h5>CDK（=プログラム言語でCloudFormationを生成するツール）</h5><table><tr><th>課題</th><th>方法</th></tr><tr><td>環境差分（アカウント/リージョン）</td><td>スタックの<b>env</b>、<b class=\"key\">コンテキスト</b>（=cdk.jsonの設定値）・環境変数で吸収</td></tr><tr><td>多環境への自動配備</td><td>共有アカウントの<b class=\"key\">CDK Pipelines</b>（=CDK用CI/CD）から各環境へ（クロスアカウントはbootstrap=CDK用初期リソース作成が必要）</td></tr><tr><td>クロスアカウントのピアリング</td><td>PeerRoleArn＋ルートリソース（第7章）</td></tr></table><ul><li>共有部品は手作業にせず、コードで再現可能に管理</li></ul>",
+       "oxIds": [
+        "c08-ox-012"
+       ]
+      },
+      {
+       "id": "c08-l04-p02",
+       "title": "Transit Gatewayマルチキャスト",
+       "cont": false,
+       "html": "<p>TGW（=VPC/オンプレを束ねる接続ハブ）は<b>マルチキャスト</b>（1対多）に対応。株式配信などに利用。</p><table><tr><th>設定要素</th><th>内容</th></tr><tr><td>TGW</td><td>作成時にマルチキャストサポートを<b class=\"key\">有効化</b></td></tr><tr><td>マルチキャストドメイン（=配信グループの範囲）</td><td><b class=\"key\">VPCアタッチメントを関連付け</b>、対象サブネットを関連付け</td></tr><tr><td>グループメンバー/ソース</td><td><b class=\"key\">IGMPv2</b>（=グループ参加管理プロトコル。動的）または<b class=\"key\">静的</b>登録（受信ENI=仮想NIC）</td></tr><tr><td>SG（=FW）</td><td>ソース/メンバーの<b class=\"key\">UDPトラフィック</b>を許可</td></tr><tr><td>インスタンス</td><td>Nitro（=AWSの仮想化基盤）が前提</td></tr></table><ul><li>別VPCの受信側へ届ける → 受信ENIをグループに登録、ドメインへアタッチメント/サブネットを関連付け、SGでUDP許可</li>\n<li>マルチキャストはUDPベース（TCP不可）</li></ul>",
+       "oxIds": [
+        "c08-ox-013"
+       ]
+      },
+      {
+       "id": "c08-l04-p03",
+       "title": "Storage Gatewayのネットワーク",
+       "cont": false,
+       "html": "<p>Storage Gateway＝オンプレとAWSストレージを橋渡しするハイブリッドストレージ。</p><table><tr><th>項目</th><th>内容</th></tr><tr><td>タイプ</td><td>S3ファイル / FSxファイル（FSx=マネージドファイルサーバー） / <b class=\"key\">テープ</b>（=仮想テープでバックアップ） / ボリューム（=ブロックストレージ）</td></tr><tr><td>接続</td><td><b class=\"key\">インターネット</b>、<b class=\"key\">DX（パブリックVIF）</b>（DX=専用線、VIF=論理接続）、VPCエンドポイント（PrivateLink=VPC内にサービスの入口を作る仕組み）</td></tr><tr><td>ゲートウェイ形態</td><td>仮想アプライアンス / ハードウェア / EC2</td></tr></table><ul><li>テープバックアップ置き換えの<b class=\"key\">初期テスト</b>は既存のインターネット接続で十分。専用線不要で最小コスト</li>\n<li>閉域化したい場合は<b class=\"key\">VPCエンドポイント</b>経由（DX/VPN上）</li></ul>",
+       "oxIds": [
+        "c08-ox-014"
+       ]
+      }
+     ]
+    }
+   ],
+   "ox": [
+    {
+     "id": "c08-ox-001",
+     "text": "Egress-only インターネットゲートウェイは、IPv6の発信のみを許可し、インターネットからの着信を遮断する。",
+     "answer": true,
+     "explain": "IPv6用のステートフルな出口専用ゲートウェイ。IPv4にはNAT GWを使う。",
+     "sec": "VPCのIPv6基礎",
+     "lesson": "c08-l01"
+    },
+    {
+     "id": "c08-ox-002",
+     "text": "IPv6アドレスのEC2からのアウトバウンドにもNATゲートウェイが必須である。",
+     "answer": false,
+     "explain": "IPv6はグローバルアドレスのためNAT不要。出口専用にしたい場合はEIGWを使う。",
+     "sec": "VPCのIPv6基礎",
+     "lesson": "c08-l01"
+    },
+    {
+     "id": "c08-ox-003",
+     "text": "IPv6専用EC2がIPv4のみのサービスと通信するには、サブネットでDNS64を有効にし、64:ff9b::/96をNAT GWへ向ける。",
+     "answer": true,
+     "explain": "DNS64でIPv6アドレスを合成し、NAT64（NAT GW）でIPv4へ変換する。",
+     "sec": "デュアルスタックとIPv6専用サブネット",
+     "lesson": "c08-l01"
+    },
+    {
+     "id": "c08-ox-004",
+     "text": "既存のSite-to-Site VPN接続のトンネルIPバージョンを後からIPv6に変更できる。",
+     "answer": false,
+     "explain": "変更不可。IPv6対応の新規VPN接続を作成する。",
+     "sec": "ハイブリッド接続のIPv6対応",
+     "lesson": "c08-l01"
+    },
+    {
+     "id": "c08-ox-005",
+     "text": "VGWに終端するSite-to-Site VPNでは、IPv6トラフィックをトンネル内で通せない。",
+     "answer": true,
+     "explain": "IPv6対応VPNはTGW等に終端する。",
+     "sec": "ハイブリッド接続のIPv6対応",
+     "lesson": "c08-l01"
+    },
+    {
+     "id": "c08-ox-006",
+     "text": "NATゲートウェイは1つ作れば全AZのサブネットから障害時も自動的に使われる。",
+     "answer": false,
+     "explain": "NAT GWはAZ内で冗長化されるがAZ単位のリソース。AZ障害耐性は各AZに作成して実現する。",
+     "sec": "NAT ゲートウェイ",
+     "lesson": "c08-l02"
+    },
+    {
+     "id": "c08-ox-007",
+     "text": "EIPは、インスタンス障害時に別のインスタンスへ関連付け直して同じパブリックIPを引き継げる。",
+     "answer": true,
+     "explain": "EIPは再関連付け可能で、HA構成の公開IP固定に使われる。",
+     "sec": "Elastic IPとBYOIP",
+     "lesson": "c08-l02"
+    },
+    {
+     "id": "c08-ox-008",
+     "text": "既存のDHCPオプションセットの値は、後から編集できる。",
+     "answer": false,
+     "explain": "編集不可。新しいセットを作成してVPCに関連付ける。",
+     "sec": "DHCPオプションセットとDNS",
+     "lesson": "c08-l02"
+    },
+    {
+     "id": "c08-ox-009",
+     "text": "Transit Gatewayを経由する通信のMTUは8500である。",
+     "answer": true,
+     "explain": "VPC/DX/ピアリングアタッチメント経由は8500。VPN接続は1500未満。",
+     "sec": "MTUの全体像",
+     "lesson": "c08-l03"
+    },
+    {
+     "id": "c08-ox-010",
+     "text": "インターネット経由の通信でもジャンボフレーム(9001)を使える。",
+     "answer": false,
+     "explain": "IGW/インターネットは1500。大きなフレームはPMTUDに失敗する。",
+     "sec": "MTUの全体像",
+     "lesson": "c08-l03"
+    },
+    {
+     "id": "c08-ox-011",
+     "text": "HPCの低遅延通信には、クラスタープレイスメントグループ内にEFA対応インスタンスを配置するのが適する。",
+     "answer": true,
+     "explain": "同一AZに近接配置し、EFAでOSバイパス通信を行う。",
+     "sec": "拡張ネットワーキングとEFA",
+     "lesson": "c08-l03"
+    },
+    {
+     "id": "c08-ox-012",
+     "text": "CloudFormationでVGWアタッチ前にルートを作って失敗する場合、ルート側にDependsOnを追加する。",
+     "answer": true,
+     "explain": "依存関係を明示し、アタッチ完了後に作成させる。",
+     "sec": "CloudFormation / CDK",
+     "lesson": "c08-l04"
+    },
+    {
+     "id": "c08-ox-013",
+     "text": "TGWマルチキャストの受信側を登録するには、ドメインにアタッチメントを関連付け、受信ENIをグループに登録する。",
+     "answer": true,
+     "explain": "IGMPまたは静的でメンバー登録し、SGでUDPを許可する。",
+     "sec": "Transit Gatewayマルチキャスト",
+     "lesson": "c08-l04"
+    },
+    {
+     "id": "c08-ox-014",
+     "text": "Storage Gatewayの導入には必ずDirect Connectが必要である。",
+     "answer": false,
+     "explain": "インターネット経由でも利用可。閉域にしたい場合にDXやVPCエンドポイントを使う。",
+     "sec": "Storage Gatewayのネットワーク",
+     "lesson": "c08-l04"
+    }
+   ],
+   "mc": [
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "プライベートサブネットのインスタンスにIPv6でインターネットへ発信させたいが、着信は許可したくない。正しい構成はどれか。",
+     "choices": [
+      "NATゲートウェイを作成し ::/0 を向ける",
+      "Egress-only インターネットゲートウェイを作成し ::/0 をそのEIGWへ向ける",
+      "IGWを作成しIPv6のルートを追加し、SGで着信を許可しない",
+      "VGWを作成する"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "EIGWはIPv6用の発信専用ゲートウェイ。NAT GWはIPv4用でIPv6のデフォルトルート先にはならない。",
+     "pages": "VPCのIPv6基礎",
+     "id": "c08-ct-001",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "IPv6専用サブネットのEC2から、IPv4のみ対応のサービスと通信したい。正しい設定はどれか。",
+     "choices": [
+      "サブネットでDNS64を有効化し、64:ff9b::/96をNAT Gatewayへ向けるルートを追加する",
+      "Egress-only IGWに64:ff9b::/96のルートを追加する",
+      "VPCピアリングを追加する",
+      "DHCPオプションセットを変更する"
+     ],
+     "answer": [
+      1
+     ],
+     "explain": "DNS64でIPv6アドレスを合成し、NAT64(NAT GW)でIPv4宛に変換する。",
+     "pages": "デュアルスタックとIPv6専用サブネット",
+     "id": "c08-ct-002",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "VGW経由のSite-to-Site VPNで接続している既存VPCと、別リージョンの新VPCをつなぎ、オンプレとのIPv6通信もサポートしたい。最も適切な構成はどれか。",
+     "choices": [
+      "VGW同士をピアリングする",
+      "各リージョンにTGWを置いてTGWピアリングし、IPv4/IPv6対応のVPNをTGWに作成する",
+      "既存VPN接続をIPv6に変更する",
+      "VPCピアリングのみ"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "VGWはVPN経由のIPv6に非対応。TGWへIPv6対応VPNを新規作成する。既存VPNのIP版は変更できない。",
+     "pages": "ハイブリッド接続のIPv6対応",
+     "id": "c08-ct-003",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "デュアルスタックNLB経由のIPv6通信がバックエンドEC2に届かない。確認すべき点として最も適切なものはどれか。",
+     "choices": [
+      "EC2サブネットのルートテーブルにIPv6のルートがあるか（SG/NACLのIPv6許可も含む）",
+      "NLBのアイドルタイムアウト",
+      "DHCPオプションセット",
+      "EIPの数"
+     ],
+     "answer": [
+      1
+     ],
+     "explain": "IPv6はIPv4と別にルート・SG/NACLを設定する。IPv6関連の経路・ルール欠落が典型原因。",
+     "pages": "デュアルスタックとIPv6専用サブネット",
+     "id": "c08-ct-004",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "大容量ファイル転送が、特定のクライアントからだけ失敗する。サーバーはクラスタープレイスメントグループでジャンボフレームを使用している。可能性が高い原因はどれか。",
+     "choices": [
+      "クライアントがVPN/インターネット経由で、経路のMTUが小さくジャンボが通らない",
+      "サーバーのEIPが不足",
+      "NATゲートウェイの帯域不足",
+      "DHCPのリース期限"
+     ],
+     "answer": [
+      1
+     ],
+     "explain": "ジャンボ(9001)は経路全体が対応する場合のみ有効。VPN/インターネットは1500以下で、PMTUDが機能しないと失敗する。",
+     "pages": "MTUの全体像",
+     "id": "c08-ct-005",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（2つ選択）",
+     "body": "VPCからオンプレ向けの全アウトバウンドがEC2上のセキュリティアプライアンスを通る。スループットを上げる方法を2つ選べ。",
+     "choices": [
+      "拡張ネットワーキング対応のインスタンスタイプを使う",
+      "インスタンスサイズを大きくする",
+      "アプライアンスを別のAZに移す",
+      "EIPを追加する",
+      "DHCPオプションセットを変更する"
+     ],
+     "answer": [
+      1,
+      2
+     ],
+     "explain": "拡張ネットワーキング（ENA）と大きなインスタンスサイズで帯域・PPSが向上する。",
+     "pages": "拡張ネットワーキングとEFA",
+     "multi": 2,
+     "id": "c08-ct-006",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "低レイテンシ・高スループットが求められるHPCワークロードに最適な構成はどれか。",
+     "choices": [
+      "スプレッドプレイスメントグループとt3インスタンス",
+      "クラスタープレイスメントグループの同一サブネットにEFA対応インスタンスを配置",
+      "複数AZに分散配置",
+      "NAT Gatewayを経由"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "クラスタープレイスメントグループで近接配置し、EFAでOSバイパス通信を行う。",
+     "pages": "拡張ネットワーキングとEFA\nプレイスメントグループ",
+     "id": "c08-ct-007",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "CloudFormationでVGW、VPN、ルートテーブルのルートを一括作成するとロールバックする。原因と対処はどれか。",
+     "choices": [
+      "ルート作成時にVGWのアタッチが未完了のため、ルート側にDependsOnでアタッチメントを指定する",
+      "VPNのCIDRが重複しているため",
+      "ルートテーブルの上限超過",
+      "SGが未作成"
+     ],
+     "answer": [
+      1
+     ],
+     "explain": "ルート/伝播はVPCへのVGWアタッチ完了後でなければ作れない。DependsOnで順序を保証する。",
+     "pages": "CloudFormation / CDK",
+     "id": "c08-ct-008",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（1つ選択）",
+     "body": "ASGでネットワークアプライアンスをHA運用しており、BYOIPのEIPを公開用に使っている。障害時に新インスタンスへ公開IPを引き継ぐ方法はどれか。",
+     "choices": [
+      "Route 53のTTLを短くする",
+      "ユーザーデータ（cloud-init）で2つ目のENIを接続し、EIPを関連付ける",
+      "新インスタンスのパブリックIPを手動で連絡",
+      "NAT Gatewayを追加"
+     ],
+     "answer": [
+      2
+     ],
+     "explain": "EIPは再関連付け可能。起動時スクリプトで自動化することでHA構成が維持できる。",
+     "pages": "Elastic IPとBYOIP",
+     "id": "c08-ct-009",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    },
+    {
+     "lead": "次の問いに答えなさい。（3つ選択）",
+     "body": "TGWマルチキャストで株式データを別VPCの受信側へ届けたい。必要な設定を3つ選べ。",
+     "choices": [
+      "受信ENIをマルチキャストグループに登録する（IGMPまたは静的）",
+      "マルチキャストドメインにVPCアタッチメントを関連付ける",
+      "SGでUDPトラフィックを許可する",
+      "SGでTCP 443のみ許可する",
+      "VPCピアリングを追加する"
+     ],
+     "answer": [
+      1,
+      2,
+      3
+     ],
+     "explain": "マルチキャストはUDPで、メンバー登録・ドメイン関連付け・SG許可が必要。",
+     "pages": "Transit Gatewayマルチキャスト",
+     "multi": 3,
+     "id": "c08-ct-010",
+     "chapter": "IPv6・その他（NAT/EIP/DHCP/MTU/IPAM等）"
+    }
+   ]
+  }
+ ]
+}

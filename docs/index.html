@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANS-C01 学習アプリ（AWS Certified Advanced Networking - Specialty）</title>
+<style>
+:root { --bg:#f6f7f9; --card:#fff; --fg:#1f2430; --mute:#667; --line:#dde1e8; --pri:#2557c9; --ok:#1a7f45; --ng:#c0262d; --key:#d4141c; --trap:#d96a00; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:17px/1.8 -apple-system,"Hiragino Sans","Yu Gothic",Meiryo,sans-serif; }
+#app { max-width:860px; margin:0 auto; padding:16px; }
+h1 { font-size:1.4rem; margin:.2em 0 .6em; } h2 { font-size:1.2rem; margin:1em 0 .4em; } h3 { font-size:1.08rem; margin:1em 0 .3em; } h4 { font-size:1.02rem; margin:.9em 0 .2em; border-left:4px solid var(--pri); padding-left:.5em; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:12px 0; }
+.warn { background:#fff3cd; border:1px solid #e0b100; color:#5b4400; padding:10px 14px; border-radius:8px; margin:8px 0; }
+.ok { color:var(--ok); } .ng { color:var(--ng); } .mute { color:var(--mute); font-size:.9rem; }
+button { font:inherit; padding:.5em 1.1em; border:1px solid var(--pri); background:var(--pri); color:#fff; border-radius:8px; cursor:pointer; margin:4px 6px 4px 0; }
+button.sub { background:#fff; color:var(--pri); } button.small { font-size:.85rem; padding:.2em .7em; }
+button:disabled { opacity:.45; cursor:default; }
+button.sel { outline:3px solid #f0b400; }
+.row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.bar { height:12px; background:#e5e8ee; border-radius:6px; overflow:hidden; } .bar > div { height:100%; background:var(--pri); }
+.chap { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; border-top:1px solid var(--line); padding:8px 0; } .chap:first-child { border-top:0; }
+.tag { font-size:.8rem; padding:1px 8px; border-radius:10px; border:1px solid var(--line); margin-left:6px; }
+.tag.done { color:var(--ok); border-color:var(--ok); } .tag.prog { color:var(--pri); border-color:var(--pri); } .tag.lock { color:var(--mute); }
+.pbar { height:4px; background:#e5e8ee; border-radius:2px; overflow:hidden; margin:4px 0 8px; } .pbar > div { height:100%; background:var(--pri); }
+.nav { display:flex; gap:8px; margin:12px 0; } .nav button { flex:1; margin:0; padding:.7em 1em; }
+details { margin:8px 0; } summary { cursor:pointer; }
+.lesson { overflow-wrap:anywhere; } .lesson table { border-collapse:collapse; display:block; overflow-x:auto; } .lesson td, .lesson th { border:1px solid var(--line); padding:3px 8px; }
+b.key { color:var(--key); font-weight:800; }
+.trap { color:var(--trap); font-weight:700; background:#fff4e5; padding:0 3px; border-radius:3px; }
+.q { font-size:1.05rem; } .items p { margin:.2em 0; }
+.pre { white-space:pre-wrap; overflow-wrap:anywhere; } .lead { font-weight:700; margin-bottom:.6em; }
+.diagram { margin:12px 0; } .diagram img { max-width:100%; height:auto; background:#fff; border:1px solid var(--line); border-radius:8px; } .diagram pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.8rem; line-height:1.5; background:#f3f6fc; padding:8px; border-radius:6px; margin:4px 0; }
+.sel-note { display:inline-block; font-size:.85rem; font-weight:700; color:var(--pri); border:1px solid var(--pri); border-radius:10px; padding:0 8px; margin:2px 0 6px; }
+.choice .mk { display:inline-block; width:1.5em; }
+.choice { display:block; width:100%; text-align:left; background:#fff; color:var(--fg); border:1px solid var(--line); }
+.choice.right { background:#e4f6ea; border-color:var(--ok); } .choice.wrong { background:#fde8e9; border-color:var(--ng); }
+.qgrid { display:flex; flex-wrap:wrap; gap:4px; margin:8px 0; } .qn { margin:0; padding:.25em .6em; font-size:.85rem; background:#fff; color:var(--fg); border:1px solid var(--line); } .qn.ans { background:#e4ecfb; border-color:var(--pri); } .qn.flg { border-color:var(--trap); border-width:2px; } .qn.cur { outline:3px solid #f0b400; }
+.explain { background:#f3f6fc; border-radius:8px; padding:8px 14px; margin-top:8px; }
+.toc details { border-top:1px solid var(--line); margin:0; } .toc summary { padding:.6em 0; overflow-wrap:anywhere; } .toc .choice { margin:4px 0; overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="data.js"></script>
+<script src="logic.js"></script>
+<script>
+(function () {
+  'use strict';
+  var L = window.Logic, DATA = window.DATA;
+  var root = document.getElementById('app');
+  var P, storageOk = true, storage = null, saveFailed = false, notice = '';
+  var view = { name: 'home' };
+  var sessionPages = 0; // この起動中に「次へ」で進めたページ数（クイズ回答は含めない）
+
+  // ---------- 保存 ----------
+  try { storage = window.localStorage; } catch (e) { storage = null; }
+  if (storage) {
+    var r = L.loadProgress(storage); P = r.progress; storageOk = r.ok;
+  } else { P = L.emptyProgress(); storageOk = false; }
+  function save() {
+    if (!storage || !L.saveProgress(storage, P)) saveFailed = true;
+  }
+
+  // ---------- データ索引 ----------
+  var qById = {}, lessonById = {}, chapterOfLesson = {};
+  DATA.chapters.forEach(function (c) {
+    c.lessons.forEach(function (l) { lessonById[l.id] = l; chapterOfLesson[l.id] = c; });
+    c.ox.forEach(function (q) { qById[q.id] = { kind: 'ox', q: q }; });
+    c.mc.forEach(function (q) { qById[q.id] = { kind: L.mcKind(q), q: q }; });
+  });
+  var mockById = {};
+  (DATA.mocks || []).forEach(function (m) {
+    mockById[m.id] = m;
+    m.questions.forEach(function (q) { qById[q.id] = { kind: 'mock', q: q }; });
+  });
+  function chapter(no) { return DATA.chapters.filter(function (c) { return c.no === no; })[0]; }
+  function lessonQs(c, l) { return c.ox.filter(function (q) { return q.lesson === l.id; }); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]; }); }
+  function isDone(id) { return P.lessonsDone.indexOf(id) >= 0; }
+  function chapterDone(c) { return c.lessons.every(function (l) { return isDone(l.id); }); }
+  function firstUndone(c) { return c.lessons.filter(function (l) { return !isDone(l.id); })[0] || null; }
+  function totalLessons() { return DATA.chapters.reduce(function (n, c) { return n + c.lessons.length; }, 0); }
+  function doneLessons() { return DATA.chapters.reduce(function (n, c) { return n + c.lessons.filter(function (l) { return isDone(l.id); }).length; }, 0); }
+  function go(v) { view = v; render(); window.scrollTo(0, 0); }
+
+  function recordAnswer(id, correct) {
+    P.quizResults[id] = { correct: correct, ts: Date.now() };
+    var i = P.wrongLog.indexOf(id);
+    if (!correct && i < 0) P.wrongLog.push(id);
+    if (correct && i >= 0) P.wrongLog.splice(i, 1);
+  }
+  function reportBtn(id) { return '<button class="small sub" data-act="report" data-id="' + esc(id) + '">間違いをメモ</button>'; }
+
+  // ---------- 共通：1問ずつ即採点するランナー ----------
+  // run = { ids:[問題ID], i, picked, title, onDone(summary), back }
+  function startRun(ids, opts) {
+    var items = ids.map(function (id) { return qById[id]; }).filter(Boolean);
+    go({ name: 'run', items: items, i: 0, picked: null, done: false, right: 0, opts: opts });
+  }
+  // 問題文・解説はプレーンテキスト。エスケープして改行・全角空白を保って表示する
+  function preHtml(text, cls) { return '<div class="pre' + (cls ? ' ' + cls : '') + '">' + esc(text) + '</div>'; }
+  function selNote(q) { return L.isMulti(q) ? '<div class="sel-note">' + L.selCount(q) + ' つ選択</div>' : ''; }
+  function mockQHtml(q) { return preHtml(q.lead || '', 'lead') + selNote(q) + preHtml(q.body || '', 'q'); }
+  var LETTERS = 'ABCDEFGHIJ';
+  function choiceLabel(q, k) { return LETTERS.charAt(k) + '. ' + esc(q.choices[k]); }
+  // 単一選択=ラジオ(○/◉)、複数選択=チェック(☐/☑)の見た目
+  function mark(q, on) { return '<span class="mk" aria-hidden="true">' + (L.isMulti(q) ? (on ? '☑' : '☐') : (on ? '◉' : '○')) + '</span>'; }
+  function choiceBtn(q, k, cls, act, extra, disabled, on) {
+    return '<button class="' + cls + '" role="' + (L.isMulti(q) ? 'checkbox' : 'radio') + '" aria-checked="' + (on ? 'true' : 'false') + '" data-act="' + act + '" data-v="' + (k + 1) + '"' + extra + (disabled ? ' disabled' : '') + '>' + mark(q, on) + choiceLabel(q, k) + '</button>';
+  }
+  // picked: 選択済み番号の配列（null/undefined は未選択）
+  function renderQ(q, kind, picked, showResult) {
+    var h = kind === 'ox' ? '<div class="q">' + q.text + '</div>' : mockQHtml(q);
+    if (kind !== 'ox') {
+      var sel = L.toArr(picked), ans = L.toArr(q.answer);
+      h += q.choices.map(function (c, k) {
+        var cls = 'choice', on = sel.indexOf(k + 1) >= 0;
+        if (showResult) { if (ans.indexOf(k + 1) >= 0) cls += ' right'; else if (on) cls += ' wrong'; }
+        else if (on) cls += ' sel';
+        return choiceBtn(q, k, cls, 'pick', '', showResult, on);
+      }).join('');
+    } else {
+      [[true, '○'], [false, '×']].forEach(function (p) {
+        var cls = 'choice';
+        if (showResult) { if (p[0] === q.answer) cls += ' right'; else if (picked === p[0]) cls += ' wrong'; }
+        else if (picked === p[0]) cls += ' sel';
+        h += '<button class="' + cls + '" data-act="pick" data-v="' + p[0] + '" style="width:48%;text-align:center;font-size:1.3rem"' + (showResult ? ' disabled' : '') + '>' + p[1] + '</button>';
+      });
+    }
+    return h;
+  }
+  function answerText(q) { return L.toArr(q.answer).map(function (n) { return LETTERS.charAt(n - 1) + '. ' + q.choices[n - 1]; }).join(' / '); }
+  // 構成図: PlantUMLサーバのSVG(diagramUrl)を<img>表示。オフライン・読込失敗時はソース表示にフォールバック
+  function diagramSrc(src) { return '<pre>' + esc(src) + '</pre>'; }
+  function diagramHtml(o) {
+    if (!o || !o.diagram) return '';
+    var online = typeof navigator === 'undefined' || navigator.onLine !== false;
+    var h = '<div class="diagram">';
+    if (o.diagramUrl && online) h += '<img src="' + esc(o.diagramUrl) + '" alt="構成図" loading="lazy" data-diagram="1">';
+    else h += '<div class="mute">構成図を表示できないため PlantUML ソースを表示しています。</div>' + diagramSrc(o.diagram);
+    return h + '<details><summary class="mute">PlantUML ソース</summary>' + diagramSrc(o.diagram) + '</details></div>';
+  }
+  function explainHtml(q, kind) {
+    if (kind === 'ox') return q.explain ? '<p>' + q.explain + '</p>' : '';
+    return preHtml(q.explain || '') + diagramHtml(q) + (q.pages ? '<p class="mute">テキスト該当ページ</p>' + preHtml(q.pages, 'mute') : '');
+  }
+  function renderRun() {
+    var v = view, o = v.opts;
+    if (!v.items.length) return '<div class="card">問題がありません。</div><button data-act="run-finish">戻る</button>';
+    var it = v.items[v.i], q = it.q, answered = !!v.done;
+    var h = '<h1>' + esc(o.title) + '</h1><div class="mute">' + (v.i + 1) + ' / ' + v.items.length + '</div><div class="card">';
+    h += renderQ(q, it.kind, v.picked, answered);
+    if (answered) {
+      var ok = it.kind === 'ox' ? L.gradeOx(q, v.picked).correct : L.gradeMc(q, v.picked).correct;
+      h += '<h3 class="' + (ok ? 'ok' : 'ng') + '">' + (ok ? '正解' : '不正解') + '（正解: ' + (it.kind === 'ox' ? (q.answer ? '○' : '×') : esc(answerText(q))) + '）</h3>';
+      h += '<div class="explain">' + explainHtml(q, it.kind) + '</div>';
+      h += '<p>' + reportBtn(q.id) + '</p>';
+      h += '<button data-act="run-next">' + (v.i + 1 < v.items.length ? '次の問題へ' : '結果を見る') + '</button>';
+    } else if (it.kind !== 'ox' && L.isMulti(q)) {
+      h += '<p><button data-act="run-submit"' + (L.toArr(v.picked).length === L.selCount(q) ? '' : ' disabled') + '>解答する</button></p>';
+    }
+    return h + '</div><button class="sub" data-act="run-quit">中断してホームへ</button>';
+  }
+  function runPick(val) {
+    var v = view; if (v.done) return;
+    var it = v.items[v.i];
+    if (it.kind !== 'ox') {
+      // 単一選択は選んだ時点で採点。複数選択は N 個選んで「解答する」で採点
+      var n = parseInt(val, 10), cur = L.toArr(v.picked), need = L.selCount(it.q);
+      if (need === 1) { v.picked = [n]; return runGrade(); }
+      var at = cur.indexOf(n);
+      if (at >= 0) cur.splice(at, 1); else if (cur.length < need) cur.push(n); else { notice = need + ' つまで選べます。選び直すには選択済みの項目を押して外してください。'; }
+      v.picked = cur.sort(function (a, b) { return a - b; });
+      var y = window.scrollY; render(); window.scrollTo(0, y); return;
+    }
+    v.picked = val === 'true'; runGrade();
+  }
+  function runGrade() {
+    var v = view, it = v.items[v.i];
+    var ok = it.kind === 'ox' ? L.gradeOx(it.q, v.picked).correct : L.gradeMc(it.q, v.picked).correct;
+    v.done = true; if (ok) v.right++;
+    recordAnswer(it.q.id, ok); save(); render();
+  }
+  function runNext() {
+    var v = view;
+    if (v.i + 1 < v.items.length) { v.i++; v.picked = null; v.done = false; render(); window.scrollTo(0, 0); }
+    else v.opts.onDone({ right: v.right, total: v.items.length });
+  }
+
+  // ---------- ホーム ----------
+  function chapterRow(c) {
+    var unlocked = L.isChapterUnlocked(P, c.no), done = c.lessons.filter(function (l) { return isDone(l.id); }).length;
+    var t = P.chapterTest[c.no];
+    var tag = !unlocked ? '<span class="tag lock">ロック</span>' : (t && t.passed ? '<span class="tag done">完了</span>' : (done > 0 || (P.position && P.position.ch === c.no) ? '<span class="tag prog">進行中</span>' : ''));
+    var h = '<div class="chap"><div>第' + c.no + '章 ' + esc(c.title) + tag + '<div class="mute">レッスン ' + done + '/' + c.lessons.length + (t ? '　章末テスト ' + Math.round(t.score * 100) + '%' + (t.passed ? '（合格）' : '（不合格）') : '') + '</div></div><div>';
+    if (unlocked) {
+      h += '<button data-act="chapter-start" data-ch="' + c.no + '">' + (done ? '学習する' : '始める') + '</button>';
+      h += '<button class="sub" data-act="chapter-test" data-ch="' + c.no + '"' + (c.mc.length ? '' : ' disabled') + '>章末テスト</button>';
+    } else h += '<span class="mute">前の章の章末テストに合格すると開きます</span>';
+    return h + '</div></div>';
+  }
+  function unitCard(key) {
+    var u = L.UNITS[key], chs = L.unitChapters(DATA, key);
+    var pool = chs.reduce(function (n, c) { return n + c.mc.length; }, 0);
+    var h = '<div class="card"><h2>' + esc(u.name) + '</h2><div class="mute">本番形式 ' + u.mcN + '問・' + u.timeMin + '分・' + u.maxPt + '点換算（正答率×' + u.maxPt + '）／合格 ' + u.passPt + '点以上（目安 正答率 ' + Math.round(u.passPt * 100 / u.maxPt) + '%）</div>';
+    if (!chs.length) h += '<p class="mute">教材はまだありません。</p>';
+    chs.forEach(function (c) { h += chapterRow(c); });
+    var eu = L.examUnlocked(P, DATA, key);
+    h += '<div class="row" style="margin-top:8px"><button data-act="exam" data-unit="' + key + '"' + (eu && pool ? '' : ' disabled') + '>総仕上げ（本番形式）</button>' +
+      (eu ? '' : '<span class="mute">全章の章末テスト合格で開きます</span>') + '</div>';
+    var ms = L.unitMocks(DATA, key);
+    if (ms.length) h += '<div class="row"><span>模擬試験（固定問題）</span>' + ms.map(function (m) { return '<button class="sub" data-act="mock" data-id="' + esc(m.id) + '">No.' + m.no + '（' + m.questions.length + '問）</button>'; }).join('') +
+      '<span class="mute">いつでも受験できます</span></div>';
+    return h + '</div>';
+  }
+  function homeView() {
+    var tot = totalLessons(), dn = doneLessons();
+    var h = '<h1>ANS-C01 学習アプリ</h1><div class="mute">AWS Certified Advanced Networking - Specialty 試験対策</div>';
+    h += '<div class="card"><div class="row"><b>全体の進捗</b><span class="mute">レッスン ' + dn + ' / ' + tot + '</span></div>';
+    h += '<div class="bar"><div style="width:' + (tot ? Math.round(dn * 100 / tot) : 0) + '%"></div></div>';
+    var cont = continueTarget();
+    if (cont) h += '<p><button data-act="continue">続きから（' + esc(cont.label) + '）</button></p>';
+    else h += '<p class="mute">続きから進めるレッスンはありません（全章の学習が完了、またはロック中）。</p>';
+    h += '<button class="sub" data-act="toc">目次</button></div>';
+    L.UNIT_ORDER.forEach(function (k) { h += unitCard(k); });
+    h += '<div class="card"><h2>その他</h2><div class="row"><button class="sub" data-act="review">復習（間違えた問題 ' + P.wrongLog.filter(function (id) { return qById[id]; }).length + ' 問）</button>';
+    h += '<button class="sub" data-act="reports">間違いメモ（' + P.reports.length + '件）</button>';
+    h += '<button class="sub" data-act="settings">設定</button></div></div>';
+    return h;
+  }
+  function continueTarget() {
+    var pos = P.position;
+    if (pos && lessonById[pos.lessonId] && L.isChapterUnlocked(P, pos.ch)) {
+      var c = chapterOfLesson[pos.lessonId];
+      if (!isDone(pos.lessonId)) { var pi = pageIdx(lessonById[pos.lessonId], pos.page || 0); return { id: pos.lessonId, page: pi, label: '第' + c.no + '章 ' + lessonById[pos.lessonId].title + ' ページ' + (pi + 1) }; }
+    }
+    for (var i = 0; i < DATA.chapters.length; i++) {
+      var ch = DATA.chapters[i];
+      if (!L.isChapterUnlocked(P, ch.no)) continue;
+      var u = firstUndone(ch);
+      if (u) return { id: u.id, page: 0, label: '第' + ch.no + '章 ' + u.title };
+    }
+    return null;
+  }
+
+  // ---------- 目次（任意のページへ直接移動） ----------
+  function tocLesson(l, openId) {
+    return '<details' + (l.id === openId ? ' open' : '') + '><summary>' + esc(l.title) + (isDone(l.id) ? '<span class="tag done">完了</span>' : '') + '<span class="mute">　' + l.pages.length + 'ページ</span></summary>' +
+      l.pages.map(function (pg, i) { return '<button class="choice" data-act="toc-page" data-id="' + esc(l.id) + '" data-page="' + i + '">' + (i + 1) + '. ' + esc(pg.title) + '</button>'; }).join('') + '</details>';
+  }
+  function tocView() {
+    var h = '<h1>目次</h1><p class="mute">目次から開いたページは閲覧のみで、レッスンの完了状況と「続きから」の位置は変わりません。学習を進めるにはホームの「続きから」などを使ってください。</p><button class="sub" data-act="home">ホームへ</button>';
+    DATA.chapters.forEach(function (c) {
+      var unlocked = L.isChapterUnlocked(P, c.no);
+      h += '<div class="card toc"><h2>第' + c.no + '章 ' + esc(c.title) + (unlocked ? '' : '<span class="tag lock">ロック</span>') + '</h2>';
+      if (unlocked) h += c.lessons.map(function (l) { return tocLesson(l, view.openId); }).join('');
+      else h += '<p class="mute">ロック中です。前の章の章末テストに合格すると開きます。</p>';
+      h += '</div>';
+    });
+    return h + '<button class="sub" data-act="home">ホームへ</button>';
+  }
+  function openFromToc(id, page) {
+    if (lessonById[id] && L.isChapterUnlocked(P, chapterOfLesson[id].no)) openLesson(id, page, {}, true);
+  }
+
+  // ---------- セッション（1画面 = 1ページ） ----------
+  var PAGES_PER_BREAK = 6;
+  function pageIdx(l, page) { page = parseInt(page, 10); return page >= 0 && page < l.pages.length ? page : 0; }
+  // browse=true は目次からの閲覧。保存位置もレッスン完了も更新しない
+  function openLesson(id, page, keepDone, browse) {
+    var c = chapterOfLesson[id], l = lessonById[id], pg = pageIdx(l, page);
+    if (!browse) { P.position = { ch: c.no, lessonId: id, page: pg }; save(); }
+    go({ name: 'lesson', id: id, page: pg, step: 'read', qi: 0, picked: null, right: 0, quizDone: keepDone || {}, browse: !!browse });
+  }
+  function pageQs(pg) { return pg.oxIds.map(function (id) { return qById[id]; }).filter(Boolean).map(function (x) { return x.q; }); }
+  function lessonView() {
+    var v = view, l = lessonById[v.id], c = chapterOfLesson[v.id], pg = l.pages[v.page], n = l.pages.length;
+    var qs = pageQs(pg), idx = c.lessons.indexOf(l);
+    var h = '<div class="mute">第' + c.no + '章 ' + esc(l.title) + ' ・ ページ ' + (v.page + 1) + '/' + n + '</div>';
+    h += '<div class="pbar"><div style="width:' + Math.round((v.page + 1) * 100 / n) + '%"></div></div>';
+    h += '<h1>' + esc(pg.title) + '</h1>';
+    if (v.browse) h += '<p class="mute">目次から閲覧中（完了状況と「続きから」の位置は変わりません）</p>';
+    if (v.step === 'quiz') return h + lessonQuizHtml(pg, qs);
+    h += '<div class="card lesson">' + pg.html + diagramHtml(pg) + '</div><p>' + reportBtn(pg.id) + '</p>';
+    var qd = v.quizDone[pg.id];
+    if (qs.length && qd) h += '<p class="mute">確認クイズ: ' + qd.right + '/' + qd.total + '問正解 <button class="small sub" data-act="page-quiz">もう一度挑戦</button></p>';
+    h += '<div class="nav"><button class="sub" data-act="page-prev"' + (v.page === 0 ? ' disabled' : '') + '>前へ</button>';
+    if (qs.length && !qd) h += '<button data-act="page-quiz">次へ（確認クイズ ' + qs.length + '問）</button>';
+    else h += '<button data-act="page-next">' + (v.page + 1 < n ? '次へ' : (v.browse ? '目次へ戻る' : (idx + 1 < c.lessons.length ? '次へ（このレッスンを終える）' : '次へ（章の終わりへ）'))) + '</button>';
+    return h + '</div><button class="sub small" data-act="toc">目次へ</button><button class="sub small" data-act="home">' + (v.browse ? 'ホームへ' : 'ホームへ（位置は保存済み）') + '</button>';
+  }
+  function lessonQuizHtml(pg, qs) {
+    var v = view, q = qs[v.qi], answered = v.picked !== null, kind = 'ox';
+    var h = '<div class="mute">確認クイズ ' + (v.qi + 1) + ' / ' + qs.length + '</div><div class="card">' + renderQ(q, kind, v.picked, answered);
+    if (answered) {
+      var ok = L.gradeOx(q, v.picked).correct;
+      h += '<h3 class="' + (ok ? 'ok' : 'ng') + '">' + (ok ? '正解' : '不正解') + '（正解: ' + (q.answer ? '○' : '×') + '）</h3><div class="explain">' + explainHtml(q, kind) + '</div><p>' + reportBtn(q.id) + '</p>';
+    }
+    h += '</div><details><summary class="mute">本文を読み返す</summary><div class="card lesson">' + pg.html + diagramHtml(pg) + '</div></details>';
+    h += '<div class="nav"><button class="sub" data-act="quiz-back">前へ（本文に戻る）</button>';
+    if (answered) h += '<button data-act="quiz-next">' + (v.qi + 1 < qs.length ? '次の問題へ' : '次へ') + '</button>';
+    return h + '</div>';
+  }
+  function lessonPick(val) {
+    var v = view, pg = lessonById[v.id].pages[v.page], q = pageQs(pg)[v.qi];
+    if (v.picked !== null) return;
+    val = val === 'true';
+    var ok = L.gradeOx(q, val).correct;
+    v.picked = val; if (ok) v.right++;
+    recordAnswer(q.id, ok); save(); render();
+  }
+  function quizNext() {
+    var v = view, pg = lessonById[v.id].pages[v.page], qs = pageQs(pg);
+    if (v.qi + 1 < qs.length) { v.qi++; v.picked = null; render(); window.scrollTo(0, 0); return; }
+    v.quizDone[pg.id] = { right: v.right, total: qs.length };
+    advance();
+  }
+  // 「次へ」：最後のページならレッスン完了。6ページごとに区切りを出す
+  function advance() {
+    var v = view, l = lessonById[v.id], c = chapterOfLesson[v.id], i = v.page, tgt;
+    if (v.browse) {
+      if (i + 1 < l.pages.length) openLesson(l.id, i + 1, v.quizDone, true);
+      else go({ name: 'toc', openId: l.id });
+      return;
+    }
+    sessionPages++;
+    if (i + 1 < l.pages.length) tgt = { id: l.id, page: i + 1 };
+    else {
+      if (!isDone(l.id)) P.lessonsDone.push(l.id);
+      var nx = firstUndone(c);
+      tgt = nx ? { id: nx.id, page: 0 } : { end: c.no };
+    }
+    if (tgt.id) P.position = { ch: c.no, lessonId: tgt.id, page: tgt.page };
+    save();
+    if (sessionPages % PAGES_PER_BREAK === 0) go({ name: 'break', tgt: tgt });
+    else runTarget(tgt, v.quizDone);
+  }
+  function runTarget(t, qd) {
+    if (t.id) openLesson(t.id, t.page, t.id === view.id ? qd : {});
+    else go({ name: 'chapterend', ch: t.end });
+  }
+  function breakView() {
+    var t = view.tgt;
+    return '<h1>ここまで読みました</h1><div class="card"><p>進捗は保存されています。区切りがよければ今日はここまでにできます。</p></div>' +
+      '<button data-act="break-go">' + (t.id ? '続ける' : '章の終わりへ') + '</button>' +
+      '<button class="sub" data-act="home">今日はここまで</button>';
+  }
+  function chapterEndView() {
+    var c = chapter(view.ch), t = P.chapterTest[c.no];
+    return '<h1>第' + c.no + '章 のレッスンはすべて完了</h1><div class="card"><p>章末テストで理解度を確認しましょう（正答率 ' + Math.round(P.settings.passRate * 100) + '% 以上で合格、次章が開きます）。</p>' +
+      (t ? '<p class="mute">前回: ' + Math.round(t.score * 100) + '%' + (t.passed ? '（合格）' : '（不合格）') + '</p>' : '') + '</div>' +
+      '<button data-act="chapter-test" data-ch="' + c.no + '"' + (c.mc.length ? '' : ' disabled') + '>章末テストへ</button><button class="sub" data-act="home">ホームへ</button>';
+  }
+
+  // ---------- 章末テスト ----------
+  function startChapterTest(no) {
+    var c = chapter(no);
+    startRun(c.mc.map(function (q) { return q.id; }), {
+      title: '第' + no + '章 章末テスト',
+      onDone: function (s) {
+        var rate = s.total ? s.right / s.total : 0;
+        var prev = P.chapterTest[no];
+        var passed = rate >= P.settings.passRate;
+        P.chapterTest[no] = { score: (prev && prev.passed && !passed) ? Math.max(prev.score, rate) : rate, passed: passed || !!(prev && prev.passed) };
+        save();
+        go({ name: 'ctresult', ch: no, s: s, rate: rate, passed: passed });
+      }
+    });
+  }
+  function ctResultView() {
+    var v = view, nextC = chapter(v.ch + 1) || null;
+    return '<h1>第' + v.ch + '章 章末テスト 結果</h1><div class="card"><p>' + v.s.total + '問中 ' + v.s.right + '問正解（' + Math.round(v.rate * 100) + '%）</p>' +
+      '<h2 class="' + (v.passed ? 'ok' : 'ng') + '">' + (v.passed ? '合格' : '不合格（基準 ' + Math.round(P.settings.passRate * 100) + '%）') + '</h2>' +
+      (v.passed ? (nextC ? '<p>第' + nextC.no + '章が開きました。</p>' : '<p>章末テストは以上です。総仕上げに挑戦できます（全章合格が必要）。</p>') : '<p>レッスンを見直してもう一度挑戦できます。次の章はロックのままです。</p>') + '</div>' +
+      '<button data-act="home">ホームへ</button><button class="sub" data-act="chapter-test" data-ch="' + v.ch + '">もう一度</button>';
+  }
+
+  // ---------- 復習 ----------
+  function startReview() {
+    var ids = P.wrongLog.filter(function (id) { return qById[id]; });
+    startRun(ids, {
+      title: '復習（間違えた問題）',
+      onDone: function (s) { go({ name: 'simple', title: '復習 結果', body: '<p>' + s.total + '問中 ' + s.right + '問正解。正解した問題は復習リストから外れました。</p>' }); }
+    });
+  }
+
+  // ---------- 総仕上げ（本番形式：単位別・章の問題(mc)のみ・カウントダウン・提出後は戻れない） ----------
+  // 画面と受験の流れは模擬試験（固定問題）と共通
+  function startExam(unitKey) { beginExam(L.buildExam(DATA, unitKey), '総仕上げ'); }
+  function beginExam(ex, label) {
+    var u = L.UNITS[ex.unit];
+    go({ name: 'exam', exam: ex, u: u, title: u.name + ' ' + label, answers: {}, flags: {}, i: 0, panel: 'q', t0: Date.now(), limitMs: u.timeMin * 60000, result: null });
+    tickTimer();
+  }
+
+  // ---------- 模擬試験の開始（パスワードなし） ----------
+  function mockLabel(m) { return '模擬試験 No.' + m.no; }
+  function startMock(id) {
+    if (!mockById[id]) return;
+    beginExam(L.buildMockExam(DATA, id), mockLabel(mockById[id]));
+    view.startGuard = true;
+  }
+  // 「開始」ボタンを二重クリックしたときの2回目が、描き直した受験画面のボタンを押さないようにする。
+  // 開始直後の連続クリック(detail が2以上)と500ms以内のクリックを無視し、それ以外の最初の操作で解除する。
+  var START_GUARD_MS = 500;
+  function isStartRepeat(e) {
+    if (view.name !== 'exam' || !view.startGuard) return false;
+    if (e.detail > 1 || Date.now() - view.t0 < START_GUARD_MS) return true;
+    view.startGuard = false;
+    return false;
+  }
+
+  var timerHandle = null;
+  function remainMs() { return Math.max(0, view.limitMs - (Date.now() - view.t0)); }
+  function tickTimer() {
+    if (timerHandle) clearInterval(timerHandle);
+    timerHandle = setInterval(function () {
+      if (view.name !== 'exam' || view.result) { clearInterval(timerHandle); timerHandle = null; return; }
+      var rem = remainMs(), el = document.getElementById('timer');
+      if (el) { el.textContent = fmtClock(rem); el.className = rem < 300000 ? 'ng' : ''; }
+      if (rem <= 0) { clearInterval(timerHandle); timerHandle = null; notice = '制限時間になったため自動提出しました。'; submitExam(); }
+    }, 1000);
+  }
+  function fmtClock(ms) { var s = Math.ceil(ms / 1000); var m = Math.floor(s / 60); return (m < 10 ? '0' + m : '' + m) + ':' + ('0' + s % 60).slice(-2); }
+  function fmtTime(ms) { var s = Math.floor(ms / 1000); return Math.floor(s / 60) + '分' + ('0' + s % 60).slice(-2) + '秒'; }
+  // 単一選択は置き換え、複数選択は N 個までトグル（空になれば未回答に戻す）
+  function examPick(id, n) {
+    var q = view.exam.mc.filter(function (x) { return x.id === id; })[0]; if (!q) return;
+    var need = L.selCount(q), cur = L.toArr(view.answers[id]);
+    if (need === 1) cur = [n];
+    else {
+      var at = cur.indexOf(n);
+      if (at >= 0) cur.splice(at, 1); else if (cur.length < need) cur.push(n); else notice = need + ' つまで選べます。選び直すには選択済みの項目を押して外してください。';
+    }
+    if (cur.length) view.answers[id] = cur.sort(function (a, b) { return a - b; }); else delete view.answers[id];
+    var y = window.scrollY; render(); window.scrollTo(0, y);
+  }
+  function examHeader(v) {
+    var ex = v.exam, answered = ex.mc.filter(function (q) { return v.answers[q.id] !== undefined; }).length;
+    return '<div class="row" style="justify-content:space-between"><b>' + esc(v.title) + '</b><span>残り時間 <b id="timer">' + fmtClock(remainMs()) + '</b></span></div>' +
+      '<div class="mute">回答済み ' + answered + ' / ' + ex.mc.length + '　フラグ ' + Object.keys(v.flags).filter(function (k) { return v.flags[k]; }).length + '</div>';
+  }
+  function examNavGrid(v) {
+    var h = '<div class="qgrid">';
+    v.exam.mc.forEach(function (q, k) {
+      var cls = 'qn' + (v.answers[q.id] !== undefined ? ' ans' : '') + (v.flags[q.id] ? ' flg' : '') + (k === v.i && v.panel === 'q' ? ' cur' : '');
+      h += '<button class="' + cls + '" data-act="exam-goto" data-i="' + k + '">' + (k + 1) + (v.flags[q.id] ? '⚑' : '') + '</button>';
+    });
+    return h + '</div>';
+  }
+  function examView() {
+    var v = view, ex = v.exam;
+    if (v.result) return examResultView();
+    var h = examHeader(v);
+    if (ex.shortage > 0) h += '<div class="warn">問題数不足：出題できる問題は ' + ex.mc.length + ' 問のみのため、本番（' + ex.requested + '問）より少ない出題です（重複はさせていません）。</div>';
+    if (!ex.mc.length) return h + '<div class="card">出題できる問題がありません。</div><button data-act="home">ホームへ</button>';
+    if (v.panel === 'list') {
+      var un = [], fl = [];
+      ex.mc.forEach(function (q, k) { if (v.answers[q.id] === undefined) un.push(k); if (v.flags[q.id]) fl.push(k); });
+      h += '<div class="card"><h2>未解答・フラグの一覧</h2>';
+      h += '<p>未解答: ' + (un.length ? un.map(function (k) { return '<button class="small sub" data-act="exam-goto" data-i="' + k + '">問' + (k + 1) + '</button>'; }).join('') : 'なし') + '</p>';
+      h += '<p>フラグ付き: ' + (fl.length ? fl.map(function (k) { return '<button class="small sub" data-act="exam-goto" data-i="' + k + '">問' + (k + 1) + '</button>'; }).join('') : 'なし') + '</p></div>';
+      return h + examNavGrid(v) + '<div class="nav"><button class="sub" data-act="exam-goto" data-i="' + v.i + '">問題に戻る</button><button data-act="exam-confirm">試験を終了する</button></div>';
+    }
+    if (v.panel === 'confirm') {
+      var unans = ex.mc.filter(function (q) { return v.answers[q.id] === undefined; }).length;
+      return h + '<div class="card"><h2>試験を終了しますか？</h2><p>未解答 <b class="' + (unans ? 'ng' : 'ok') + '">' + unans + '</b> 問。終了（提出）すると、問題に戻ることはできません。</p></div>' +
+        '<div class="nav"><button class="sub" data-act="exam-goto" data-i="' + v.i + '">試験に戻る</button><button data-act="exam-submit">終了して採点する</button></div>';
+    }
+    var q = ex.mc[v.i], a = v.answers[q.id];
+    h += '<div class="card"><div class="mute">問' + (v.i + 1) + ' / ' + ex.mc.length + (v.flags[q.id] ? ' <span class="ng">⚑ フラグ</span>' : '') + '</div>' + mockQHtml(q);
+    var sel = L.toArr(a);
+    q.choices.forEach(function (c, k) { var on = sel.indexOf(k + 1) >= 0; h += choiceBtn(q, k, 'choice' + (on ? ' sel' : ''), 'exam-pick', ' data-id="' + esc(q.id) + '"', false, on); });
+    h += '<p><button class="small sub" data-act="exam-flag">' + (v.flags[q.id] ? 'フラグを外す' : 'フラグを付ける') + '</button>' + (a !== undefined ? '<button class="small sub" data-act="exam-clear">解答を取り消す</button>' : '') + '</p></div>';
+    h += '<div class="nav"><button class="sub" data-act="exam-goto" data-i="' + (v.i - 1) + '"' + (v.i === 0 ? ' disabled' : '') + '>前の問題</button><button class="sub" data-act="exam-goto" data-i="' + (v.i + 1) + '"' + (v.i + 1 >= ex.mc.length ? ' disabled' : '') + '>次の問題</button></div>';
+    h += examNavGrid(v);
+    return h + '<div class="nav"><button class="sub" data-act="exam-list">未解答一覧</button><button data-act="exam-confirm">試験を終了する</button></div>';
+  }
+  function examResultView() {
+    var v = view, r = v.result, mock = !!v.exam.mockId, h = '<h1>' + esc(v.title) + ' 結果</h1><div class="card"><h2 class="' + (r.pass ? 'ok' : 'ng') + '">' + r.points + ' / ' + r.max + '点　' + (r.pass ? '合格' : '不合格') + '</h2>正解 ' + r.correct + ' / ' + r.total + '問　合格基準 ' + r.passPt + '点以上（' + r.max + '点換算）　所要時間 ' + fmtTime(v.elapsed) + '</div>';
+    if (v.exam.shortage > 0) h += '<div class="warn">問題数不足のため ' + v.exam.mc.length + '問（本番は' + v.exam.requested + '問）での採点です。</div>';
+    h += '<div class="card"><h2>' + (mock ? '分野別成績' : '章別成績') + '</h2>';
+    var keys = Object.keys(r.byChapter); // 模擬試験は分野名（出題順に現れた順）、総仕上げは章no順
+    if (!mock) keys.sort(function (a, b) { return a - b; });
+    keys.forEach(function (k) {
+      var b = r.byChapter[k], c = mock ? null : chapter(parseInt(k, 10));
+      h += '<div class="chap"><div>' + (mock ? esc(k) : '第' + k + '章 ' + esc(c ? c.title : '')) + '</div><div>' + b.correct + ' / ' + b.total + '（' + Math.round(b.correct * 100 / b.total) + '%）</div></div>';
+    });
+    h += '</div><div class="row"><button class="sub" data-act="toggle-wrong">' + (v.wrongOnly ? '全問を表示' : '誤答のみ表示') + '</button></div><div class="card"><h2>' + (v.wrongOnly ? '間違えた問題・未回答' : '全問の解答・解説') + '</h2>';
+    var any = false;
+    v.exam.mc.forEach(function (q, k) {
+      var a = v.answers[q.id], ok = a !== undefined && L.gradeMc(q, a).correct;
+      if (v.wrongOnly && ok) return; any = true;
+      var mine = L.toArr(a).map(function (n) { return LETTERS.charAt(n - 1); }).join('・');
+      h += '<div class="explain"><div class="mute">問' + (k + 1) + '　' + esc(q.chapter || '') + '</div>' + mockQHtml(q) +
+        '<ol type="A" class="mute" style="margin:.3em 0">' + q.choices.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ol>' +
+        '<p class="' + (ok ? 'ok' : 'ng') + '">あなたの回答: ' + (mine || '未回答') + '　正解: ' + esc(answerText(q)) + '</p>' + explainHtml(q, 'mock') + '<p>' + reportBtn(q.id) + '</p></div>';
+    });
+    if (!any) h += '<p>全問正解です。</p>';
+    return h + '</div><button data-act="home">ホームへ</button>' + (mock
+      ? '<button class="sub" data-act="mock" data-id="' + esc(v.exam.mockId) + '">同じ模擬試験をもう一度受ける</button>'
+      : '<button class="sub" data-act="exam" data-unit="' + v.u.key + '">新しい問題でもう一度</button>');
+  }
+  function submitExam() {
+    var v = view; if (v.name !== 'exam' || v.result) return;
+    var r = L.scoreExam(v.exam, v.answers);
+    v.exam.mc.forEach(function (q) { var a = v.answers[q.id]; recordAnswer(q.id, a !== undefined && L.gradeMc(q, a).correct); });
+    save();
+    v.result = r; v.elapsed = Math.min(Date.now() - v.t0, v.limitMs); render(); window.scrollTo(0, 0);
+  }
+
+  // ---------- 間違いメモ / 設定 ----------
+  function reportsView() {
+    var h = '<h1>間違いメモ</h1><div class="card">';
+    if (!P.reports.length) h += '<p class="mute">まだありません。レッスンや問題の「間違いをメモ」から追加できます。</p>';
+    P.reports.forEach(function (r, i) {
+      h += '<div class="chap"><div><span class="mute">' + esc(r.id) + '</span><br>' + esc(r.memo) + '</div><button class="small sub" data-act="report-del" data-i="' + i + '">削除</button></div>';
+    });
+    return h + '</div><button data-act="export-reports"' + (P.reports.length ? '' : ' disabled') + '>メモを書き出す</button><button class="sub" data-act="home">ホームへ</button>';
+  }
+  function settingsView() {
+    var s = P.settings;
+    return '<h1>設定</h1><div class="card"><h2>章末テストの合格基準</h2><label>正答率 <input type="number" id="passRate" min="10" max="100" step="5" value="' + Math.round(s.passRate * 100) + '" style="width:5em;font:inherit"> %</label> <button class="small" data-act="set-pass">変更</button></div>' +
+      '<div class="card"><h2>全章を開放</h2><p class="mute">章のロックと総仕上げのロックを解除します。</p><label><input type="checkbox" id="unlockAll"' + (s.unlockAll ? ' checked' : '') + '> 全章を開放する</label> <button class="small" data-act="set-unlock">反映</button></div>' +
+      '<div class="card"><h2>進捗のバックアップ</h2><button data-act="export">進捗JSONを書き出す</button><p><input type="file" id="importFile" accept=".json,application/json"></p><button class="sub" data-act="import">読み込む</button></div>' +
+      '<div class="card"><h2>進捗の消去</h2><button class="sub" data-act="reset">すべて消去</button></div>' +
+      '<button class="sub" data-act="home">ホームへ</button>';
+  }
+  function download(name, text) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  function stamp() { var d = new Date(); return d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2); }
+
+  // ---------- 描画 ----------
+  function render() {
+    var h = '';
+    if (!storageOk) h += '<div class="warn">保存できません：ブラウザの保存領域を使えない、または保存データが壊れていたため、進捗なしで起動しました。進捗は記録されない可能性があります。「設定」から進捗JSONを書き出してバックアップしてください。</div>';
+    if (saveFailed) h += '<div class="warn">進捗を保存できませんでした。設定の「進捗JSONを書き出す」でバックアップしてください。</div>';
+    if (notice) { h += '<div class="warn">' + esc(notice) + '</div>'; notice = ''; }
+    var n = view.name;
+    if (n === 'home') h += homeView();
+    else if (n === 'lesson') h += lessonView();
+    else if (n === 'toc') h += tocView();
+    else if (n === 'run') h += renderRun();
+        else if (n === 'break') h += breakView();
+    else if (n === 'chapterend') h += chapterEndView();
+    else if (n === 'ctresult') h += ctResultView();
+    else if (n === 'exam') h += examView();
+    else if (n === 'reports') h += reportsView();
+    else if (n === 'settings') h += settingsView();
+    else if (n === 'simple') h += '<h1>' + esc(view.title) + '</h1><div class="card">' + view.body + '</div><button data-act="home">ホームへ</button>';
+    root.innerHTML = h;
+  }
+
+  root.addEventListener('click', function (e) {
+    var t = e.target; while (t && t !== root && !(t.dataset && t.dataset.act)) t = t.parentNode;
+    if (!t || t === root) return;
+    if (isStartRepeat(e)) return;
+    var act = t.dataset.act, d = t.dataset;
+    switch (act) {
+      case 'home': if (view.name === 'exam' && !view.result && !window.confirm('試験を中断してホームへ戻ります。この試験は採点されません。よろしいですか?')) break; go({ name: 'home' }); break;
+      case 'continue': { var c = continueTarget(); if (c) openLesson(c.id, c.page); break; }
+      case 'chapter-start': { var ch = chapter(parseInt(d.ch, 10)); var u = firstUndone(ch); if (u) openLesson(u.id, P.position && P.position.lessonId === u.id ? P.position.page || 0 : 0); else if (ch.lessons.length) openLesson(ch.lessons[0].id); break; }
+      case 'chapter-test': startChapterTest(parseInt(d.ch, 10)); break;
+      case 'page-prev': if (view.page > 0) openLesson(view.id, view.page - 1, view.quizDone, view.browse); break;
+      case 'toc': go({ name: 'toc', openId: view.name === 'lesson' ? view.id : null }); break;
+      case 'toc-page': openFromToc(d.id, d.page); break;
+      case 'page-next': advance(); break;
+      case 'page-quiz': view.step = 'quiz'; view.qi = 0; view.picked = null; view.right = 0; render(); window.scrollTo(0, 0); break;
+      case 'quiz-back': view.step = 'read'; render(); window.scrollTo(0, 0); break;
+      case 'quiz-next': quizNext(); break;
+      case 'break-go': runTarget(view.tgt, {}); break;
+      case 'pick': if (view.name === 'lesson') lessonPick(d.v); else runPick(d.v); break;
+      case 'run-next': runNext(); break;
+      case 'run-submit': if (L.toArr(view.picked).length === L.selCount(view.items[view.i].q)) runGrade(); break;
+      case 'run-quit': go({ name: 'home' }); break;
+      case 'run-finish': go({ name: 'home' }); break;
+      case 'review': startReview(); break;
+      case 'exam': startExam(d.unit); break;
+      case 'mock': startMock(d.id); break;
+      case 'exam-pick': examPick(d.id, parseInt(d.v, 10)); break;
+      case 'exam-clear': delete view.answers[view.exam.mc[view.i].id]; render(); break;
+      case 'exam-flag': { var fq = view.exam.mc[view.i].id; if (view.flags[fq]) delete view.flags[fq]; else view.flags[fq] = true; render(); break; }
+      case 'exam-goto': { var gi = parseInt(d.i, 10); if (gi >= 0 && gi < view.exam.mc.length) view.i = gi; view.panel = 'q'; render(); window.scrollTo(0, 0); break; }
+      case 'exam-list': view.panel = 'list'; render(); window.scrollTo(0, 0); break;
+      case 'exam-confirm': view.panel = 'confirm'; render(); window.scrollTo(0, 0); break;
+      case 'exam-submit': submitExam(); break;
+      case 'toggle-wrong': view.wrongOnly = !view.wrongOnly; { var ty = window.scrollY; render(); window.scrollTo(0, ty); } break;
+      case 'report': {
+        var memo = window.prompt('どこが間違いだと思いますか?（メモ）\n対象: ' + d.id, '');
+        if (memo !== null && memo.trim()) { P.reports.push({ id: d.id, memo: memo.trim(), ts: Date.now() }); save(); notice = 'メモを保存しました（' + d.id + '）。'; var yy = window.scrollY; render(); window.scrollTo(0, yy); }
+        break;
+      }
+      case 'reports': go({ name: 'reports' }); break;
+      case 'report-del': P.reports.splice(parseInt(d.i, 10), 1); save(); render(); break;
+      case 'export-reports': download('ansc01-reports-' + stamp() + '.json', JSON.stringify(P.reports, null, 2)); break;
+      case 'settings': go({ name: 'settings' }); break;
+      case 'set-pass': {
+        var pr = parseInt(document.getElementById('passRate').value, 10);
+        if (pr >= 10 && pr <= 100) { P.settings.passRate = pr / 100; save(); notice = '合格基準を ' + pr + '% にしました。'; } else notice = '10〜100 の数値を入れてください。';
+        render(); break;
+      }
+      case 'set-unlock': P.settings.unlockAll = document.getElementById('unlockAll').checked; save(); notice = P.settings.unlockAll ? '全章を開放しました。' : '開放を解除しました。'; render(); break;
+      case 'export': download('ansc01-progress-' + stamp() + '.json', JSON.stringify(P, null, 2)); break;
+      case 'import': {
+        var f = document.getElementById('importFile').files[0];
+        if (!f) { notice = 'ファイルを選んでください。'; render(); break; }
+        var fr = new FileReader();
+        fr.onload = function () {
+          var res = L.importProgress(String(fr.result), P);
+          if (res.error) notice = '読み込めませんでした: ' + res.error + '（現在の進捗は変更していません）';
+          else { P = res.progress; save(); notice = '進捗を読み込みました。'; }
+          render();
+        };
+        fr.readAsText(f); break;
+      }
+      case 'reset': if (window.confirm('進捗をすべて消去します。よろしいですか?')) { P = L.emptyProgress(); save(); sessionPages = 0; notice = '消去しました。'; go({ name: 'home' }); } break;
+    }
+  });
+
+  // 構成図画像の読込失敗（オフライン等）時は PlantUML ソース表示に切り替える。error は bubble しないので capture で受ける
+  root.addEventListener('error', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'IMG' || !t.dataset.diagram) return;
+    var box = t.parentNode, det = box.querySelector('details');
+    var note = document.createElement('div'); note.className = 'mute'; note.textContent = '構成図を読み込めないため PlantUML ソースを表示しています。';
+    box.insertBefore(note, t); t.remove();
+    if (det) det.open = true;
+  }, true);
+
+  // 起動時：保存された位置のレッスンを開く（ホームから「続きから」でも可）
+  if (P.position && lessonById[P.position.lessonId] && !isDone(P.position.lessonId) && L.isChapterUnlocked(P, P.position.ch)) {
+    openLesson(P.position.lessonId, P.position.page || 0);
+  }
+  render();
+})();
+</script>
+</body>
+</html>
