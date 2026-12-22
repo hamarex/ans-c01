@@ -18,8 +18,22 @@ function encode64(buf) {
   }
   return out;
 }
+// awslib の AWSEntity は補足(techn)が空でも "[]" を必ず描くため、空のときは行ごと出さない定義に差し替える。
+// 画像URL側だけに入れるので、画面に出すソースと各問題の diagram は変わらない。
+const AWS_COMMON = '!include <awslib/AWSCommon>\n';
+const HIDE_EMPTY_TECHN = [
+  '!unquoted procedure AWSEntity($alias, $label, $techn, $color, $sprite, $stereo)',
+  '!$body = "==" + $label + "\\n" + $AWSImg($sprite)',
+  '!if ($techn != "") && ($techn != " ")',
+  '!$body = $body + "\\n//<size:12>[" + $techn + "]</size>//"',
+  '!endif',
+  'rectangle "$body" <<$stereo>> as $alias',
+  '!endprocedure',
+  ''
+].join('\n');
 function plantumlUrl(src) {
-  return PLANTUML_SVG + encode64(zlib.deflateRawSync(Buffer.from(src, 'utf8'), { level: 9 }));
+  const fixed = src.replace(AWS_COMMON, () => AWS_COMMON + HIDE_EMPTY_TECHN);
+  return PLANTUML_SVG + encode64(zlib.deflateRawSync(Buffer.from(fixed, 'utf8'), { level: 9 }));
 }
 
 function readJson(f) { return JSON.parse(fs.readFileSync(f, 'utf8')); }
